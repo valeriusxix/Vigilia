@@ -1,0 +1,51 @@
+import { z } from "zod";
+
+const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/);
+const optionalAddress = z.preprocess((v) => (v === "" ? undefined : v), address.optional());
+const optionalString = z.preprocess((v) => (v === "" ? undefined : v), z.string().optional());
+
+const envSchema = z.object({
+  NODE_ENV: z.string().default("development"),
+  PORT: z.coerce.number().int().positive().default(8402),
+  NETWORK_MODE: z.enum(["testnet", "mainnet"]).default("testnet"),
+  X402_PAY_TO: optionalAddress,
+  X402_FACILITATOR_URL: z.string().url().default("https://x402.org/facilitator"),
+  CDP_API_KEY_ID: optionalString,
+  CDP_API_KEY_SECRET: optionalString,
+  BASE_MAINNET_RPC_URL: z.string().url().default("https://mainnet.base.org"),
+  BASE_SEPOLIA_RPC_URL: z.string().url().default("https://sepolia.base.org"),
+  BASE_TOKENIZED_STOCKS_API: z.string().url().default("https://api.coinbase.com/v1/tokenized-stocks"),
+  ATTESTER_PRIVATE_KEY: z.preprocess((v) => (v === "" ? undefined : v), z.string().regex(/^0x[0-9a-fA-F]{64}$/).optional()),
+  LEDGER_ADDRESS: optionalAddress,
+  BUILDER_CODE: optionalString,
+  ANTHROPIC_API_KEY: optionalString,
+  ANTHROPIC_MODEL: z.string().default("claude-opus-5-5"),
+  DATABASE_PATH: z.string().default("./data/vigilia.sqlite"),
+  CORS_ORIGIN: z.string().default("http://localhost:5173"),
+  OWN_WALLETS: z.string().default(""),
+  LOG_LEVEL: z.string().default("info"),
+});
+
+export type Env = z.infer<typeof envSchema> & { ownWallets: Set<string> };
+
+export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    const lines = parsed.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n");
+    throw new Error(`Invalid environment:\n${lines}`);
+  }
+  const env = parsed.data;
+  // N8: mainnet only on Val's go-ahead. The switch is explicit and needs CDP keys.
+  if (env.NETWORK_MODE === "mainnet" && (!env.CDP_API_KEY_ID || !env.CDP_API_KEY_SECRET)) {
+    throw new Error("NETWORK_MODE=mainnet needs CDP_API_KEY_ID and CDP_API_KEY_SECRET (and Val's go-ahead, AGENT.md N8).");
+  }
+  const ownWallets = new Set(
+    env.OWN_WALLETS.split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => /^0x[0-9a-f]{40}$/.test(s)),
+  );
+  return { ...env, ownWallets };
+}
+
+export const networkFor = (env: Pick<Env, "NETWORK_MODE">) =>
+  env.NETWORK_MODE === "mainnet" ? ("eip155:8453" as const) : ("eip155:84532" as const);

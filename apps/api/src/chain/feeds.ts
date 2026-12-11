@@ -1,0 +1,89 @@
+import type { Round } from "@vigilia/engine";
+import type { PublicClient } from "viem";
+import { aggregatorV3Abi, b20Abi } from "./abis";
+
+export interface LatestRound extends Round {
+  decimals: number;
+}
+
+export async function readLatest(client: PublicClient, feed: `0x${string}`): Promise<LatestRound> {
+  const [decimals, data] = await Promise.all([
+    client.readContract({ address: feed, abi: aggregatorV3Abi, functionName: "decimals" }),
+    client.readContract({ address: feed, abi: aggregatorV3Abi, functionName: "latestRoundData" }),
+  ]);
+  const [roundId, answer, , updatedAt] = data;
+  if (answer <= 0n) throw new Error(`feed ${feed} returned a non-positive answer`);
+  return { roundId, answer, updatedAt: Number(updatedAt), decimals: Number(decimals) };
+}
+
+/**
+ * Walk back from the latest round with getRoundData until `lookbackDays` or `maxRounds`.
+ * Chainlink round ids are phaseId << 64 | aggregatorRoundId; we step the low part and skip
+ * reverted or empty rounds. Rounds come back oldest first.
+ */
+export async function walkBack(
+  client: PublicClient,
+  feed: `0x${string}`,
+  latest: Round,
+  opts: { lookbackDays: number; maxRounds: number; nowSec: number; batch?: number },
+): Promise<Round[]> {
+  const batch = opts.batch ?? 25;
+  const floor = opts.nowSec - opts.lookbackDays * 86_400;
+  const phase = latest.roundId >> 64n;
+  let agg = latest.roundId & ((1n << 64n) - 1n);
+  const out: Round[] = [latest];
+  let misses = 0;
+
+  while (out.length < opts.maxRounds && agg > 1n && misses < 50) {
+    const ids: bigint[] = [];
+    for (let i = 0; i < batch && agg > 1n; i++) {
+      agg -= 1n;
+      ids.push((phase << 64n) | agg);
+    }
+    const results = await Promise.allSettled(
+      ids.map((id) => client.readContract({ address: feed, abi: aggregatorV3Abi, functionName: "getRoundData", args: [id] })),
+    );
+    let reachedFloor = false;
+    for (const r of results) {
+      if (r.status !== "fulfilled") {
+        misses++;
+        continue;
+      }
+      const [roundId, answer, , updatedAt] = r.value;
+      if (answer <= 0n || updatedAt === 0n) {
+        misses++;
+        continue;
+      }
+      if (Number(updatedAt) < floor) {
+        reachedFloor = true;
+        break;
+      }
+      out.push({ roundId, answer, updatedAt: Number(updatedAt) });
+      if (out.length >= opts.maxRounds) break;
+    }
+    if (reachedFloor) break;
+  }
+  return out.sort((a, b) => a.updatedAt - b.updatedAt);
+}
+
+export interface MultiplierRead {
+  multiplierWad: bigint;
+  changeScheduled: boolean;
+}
+
+export async function readMultiplier(client: PublicClient, token: `0x${string}`, nowSec: number): Promise<MultiplierRead> {
+  const [current, next, effectiveAt] = await Promise.all([
+    client.readContract({ address: token, abi: b20Abi, functionName: "uiMultiplier" }),
+    client.readContract({ address: token, abi: b20Abi, functionName: "newUIMultiplier" }),
+    client.readContract({ address: token, abi: b20Abi, functionName: "effectiveAt" }),
+  ]);
+  const pending = effectiveAt > BigInt(nowSec);
+  // While a change is pending, uiMultiplier still reports the current value.
+  return { multiplierWad: current, changeScheduled: pending && next !== current };
+}
+
+/** Chainlink L2 sequencer uptime feed: answer 0 = up, 1 = down. */
+export async function readSequencerDown(client: PublicClient, feed: `0x${string}`): Promise<boolean> {
+  const [, answer] = await client.readContract({ address: feed, abi: aggregatorV3Abi, functionName: "latestRoundData" });
+  return answer === 1n;
+}

@@ -1,0 +1,167 @@
+// Everything the routes need from the outside world sits behind MarketData,
+// so tests can swap in fixed data and the engine stays pure.
+import type { Round } from "@vigilia/engine";
+import { createPublicClient, http, type PublicClient } from "viem";
+import { base } from "viem/chains";
+import type { Logger } from "pino";
+import { BaseStocksApi, isPricePaused, type BaseToken } from "./chain/baseApi";
+import { readLatest, readMultiplier, readSequencerDown, walkBack } from "./chain/feeds";
+import type { FeedsFile, LivenessConfig } from "./config";
+
+export interface TokenInfo {
+  address: `0x${string}`;
+  ticker: string;
+  name: string;
+  feed: `0x${string}` | null;
+}
+
+export interface MarketSnapshot {
+  token: TokenInfo;
+  roundId: bigint;
+  answer: bigint;
+  decimals: number;
+  updatedAt: number;
+  multiplierWad: bigint;
+  multiplierChangeScheduled: boolean;
+  paused: boolean;
+  sequencerDown: boolean;
+  maxLiveAgeSeconds: number;
+  rounds: Round[];
+}
+
+export class UnknownTokenError extends Error {}
+export class NoFeedError extends Error {}
+
+export interface MarketData {
+  listTokens(): Promise<TokenInfo[]>;
+  /** Latest reading only (cheap), for /v1/stocks. */
+  latest(token: `0x${string}`): Promise<Omit<MarketSnapshot, "rounds">>;
+  /** Latest reading plus round history, for paid routes. */
+  snapshot(token: `0x${string}`, nowSec: number): Promise<MarketSnapshot>;
+  health(): Promise<{ feedsReachable: boolean }>;
+}
+
+interface Cached<T> {
+  at: number;
+  value: T;
+}
+
+export class LiveMarket implements MarketData {
+  private readonly client: PublicClient;
+  private readonly api: BaseStocksApi;
+  private feedMap = new Map<string, `0x${string}`>();
+  private feedMapLoadedAt = 0;
+  private latestCache = new Map<string, Cached<Omit<MarketSnapshot, "rounds">>>();
+  private roundsCache = new Map<string, Cached<Round[]>>();
+
+  constructor(
+    private readonly opts: {
+      rpcUrl: string;
+      apiUrl: string;
+      feeds: FeedsFile;
+      liveness: LivenessConfig;
+      vol: { lookbackDays: number; maxRounds: number };
+      log: Logger;
+    },
+  ) {
+    this.client = createPublicClient({ chain: base, transport: http(opts.rpcUrl, { timeout: 8000, retryCount: 2 }) }) as PublicClient;
+    this.api = new BaseStocksApi(opts.apiUrl, opts.log);
+    for (const f of opts.feeds.feeds) this.feedMap.set(f.token, f.feed);
+  }
+
+  /** Config wins; when it is empty, fall back to Base's official nav-feeds endpoint (N5). */
+  private async feeds(): Promise<Map<string, `0x${string}`>> {
+    if (this.opts.feeds.feeds.length > 0) return this.feedMap;
+    if (Date.now() - this.feedMapLoadedAt < 5 * 60_000 && this.feedMap.size > 0) return this.feedMap;
+    try {
+      const rows = await this.api.navFeeds();
+      this.feedMap = new Map(rows.map((r) => [r.token, r.feed]));
+      this.feedMapLoadedAt = Date.now();
+    } catch (err) {
+      this.opts.log.warn({ err: String(err) }, "could not load nav-feeds; tokens will have no feed");
+    }
+    return this.feedMap;
+  }
+
+  private toInfo(t: BaseToken, feeds: Map<string, `0x${string}`>): TokenInfo {
+    return { address: t.address, ticker: t.ticker, name: t.name, feed: feeds.get(t.address) ?? null };
+  }
+
+  async listTokens(): Promise<TokenInfo[]> {
+    const [tokens, feeds] = await Promise.all([this.api.list(), this.feeds()]);
+    // Only tokens that appear in both the Base list and the feed list (AGENT.md 6.1).
+    return tokens.filter((t) => feeds.has(t.address)).map((t) => this.toInfo(t, feeds));
+  }
+
+  private async baseToken(address: `0x${string}`): Promise<BaseToken> {
+    const t = (await this.api.list()).find((x) => x.address === address);
+    if (!t) throw new UnknownTokenError(`${address} is not in Base's tokenized stock list`);
+    return t;
+  }
+
+  async latest(address: `0x${string}`): Promise<Omit<MarketSnapshot, "rounds">> {
+    const hit = this.latestCache.get(address);
+    if (hit && Date.now() - hit.at < 15_000) return hit.value;
+
+    const [t, feeds] = await Promise.all([this.baseToken(address), this.feeds()]);
+    const feed = feeds.get(address);
+    if (!feed) throw new NoFeedError(`no verified Chainlink feed for ${t.ticker || address}`);
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const [latest, mult, seq] = await Promise.all([
+      readLatest(this.client, feed),
+      readMultiplier(this.client, address, nowSec).catch((err) => {
+        this.opts.log.warn({ token: t.ticker, err: String(err) }, "B20 multiplier read failed; using the Base API value");
+        return null;
+      }),
+      this.opts.feeds.sequencerUptimeFeed ? readSequencerDown(this.client, this.opts.feeds.sequencerUptimeFeed) : Promise.resolve(false),
+    ]);
+    const multiplierWad = mult?.multiplierWad ?? t.multiplierWad;
+    if (multiplierWad === null || multiplierWad <= 0n) throw new Error(`no multiplier for ${t.ticker}`);
+
+    const live = this.opts.liveness;
+    const value = {
+      token: this.toInfo(t, feeds),
+      roundId: latest.roundId,
+      answer: latest.answer,
+      decimals: latest.decimals,
+      updatedAt: latest.updatedAt,
+      multiplierWad,
+      multiplierChangeScheduled: mult?.changeScheduled ?? false,
+      paused: isPricePaused(t.pausedFeatures),
+      sequencerDown: seq,
+      maxLiveAgeSeconds: live.maxLiveAgeSeconds[t.ticker] ?? live.defaultMaxLiveAgeSeconds,
+    };
+    this.latestCache.set(address, { at: Date.now(), value });
+    return value;
+  }
+
+  async snapshot(address: `0x${string}`, nowSec: number): Promise<MarketSnapshot> {
+    const latest = await this.latest(address);
+    let rounds = this.roundsCache.get(address);
+    if (!rounds || Date.now() - rounds.at > 10 * 60_000) {
+      const feed = latest.token.feed!;
+      const history = await walkBack(
+        this.client,
+        feed,
+        { roundId: latest.roundId, answer: latest.answer, updatedAt: latest.updatedAt },
+        { ...this.opts.vol, nowSec },
+      );
+      rounds = { at: Date.now(), value: history };
+      this.roundsCache.set(address, rounds);
+    }
+    return { ...latest, rounds: rounds.value };
+  }
+
+  async health(): Promise<{ feedsReachable: boolean }> {
+    try {
+      const feeds = await this.feeds();
+      const first = feeds.values().next().value;
+      if (!first) return { feedsReachable: false };
+      await readLatest(this.client, first);
+      return { feedsReachable: true };
+    } catch {
+      return { feedsReachable: false };
+    }
+  }
+}
