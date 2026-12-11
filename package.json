@@ -15,7 +15,8 @@
     "dev:web": "pnpm --filter @vigilia/web dev",
     "demo": "pnpm --filter @vigilia/agent-demo start",
     "verify-feeds": "pnpm --filter @vigilia/scripts verify-feeds",
-    "calibrate": "pnpm --filter @vigilia/scripts calibrate"
+    "calibrate": "pnpm --filter @vigilia/scripts calibrate",
+    "new-wallet": "pnpm --filter @vigilia/scripts new-wallet"
   },
   "devDependencies": {
     "tsx": "^4.23.15",

@@ -52,3 +52,4 @@ Built from AGENT.md. Everything is on Base Sepolia (N8). Nothing has been deploy
 - checked SNDK: the feed reports the token price (share price × multiplier, per Base's B20 spec), so $699.04 with a multiplier of 8 is about $87 a share, in line with where SNDK traded in early December. no change needed.
 - Dec 11: added apps/web/vercel.json so deep links like /lab, /proof and /stock/:address load the app on Vercel instead of a 404.
 - Dec 11: /v1/advise can run through an Anthropic-compatible gateway (Orbio): ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN, sent as a bearer token. The server-side fallback beta is left out through a gateway. New test in apps/api/test/advisor.test.ts.
+- Dec 11: added `pnpm new-wallet` (prints a fresh Base Sepolia test wallet once, saves nothing) and `npm run deploy:sepolia` in contracts (forge prompts for the deployer key, never stored).

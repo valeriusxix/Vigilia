@@ -6,7 +6,8 @@
   "scripts": {
     "verify-feeds": "tsx verify-feeds.ts",
     "calibrate": "tsx calibrate-heartbeat.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "new-wallet": "tsx new-wallet.ts"
   },
   "dependencies": {
     "@vigilia/engine": "workspace:*",

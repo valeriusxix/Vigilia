@@ -4,7 +4,8 @@
   "scripts": {
     "build": "node node_modules/@foundry-rs/forge/bin.mjs build",
     "test": "node node_modules/@foundry-rs/forge/bin.mjs test -vv",
-    "gas": "node node_modules/@foundry-rs/forge/bin.mjs test --gas-report"
+    "gas": "node node_modules/@foundry-rs/forge/bin.mjs test --gas-report",
+    "deploy:sepolia": "node node_modules/@foundry-rs/forge/bin.mjs script script/Deploy.s.sol --rpc-url https://sepolia.base.org --interactives 1 --broadcast"
   },
   "devDependencies": {
     "@foundry-rs/forge": "1.7.1",
