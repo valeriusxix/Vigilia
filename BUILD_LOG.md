@@ -50,3 +50,4 @@ Built from AGENT.md. Everything is on Base Sepolia (N8). Nothing has been deploy
 - the camera shift pushed two front-right lanterns off the edge, so the wide view now shifts less (x -1.5) from a bit further back (z 12.5).
 - history cap raised from 300 to 1,000 rounds. 300 covered only 3–4 days for ANT, CRCL, MSTR and SNDK, short of the 7-day lookback.
 - checked SNDK: the feed reports the token price (share price × multiplier, per Base's B20 spec), so $699.04 with a multiplier of 8 is about $87 a share, in line with where SNDK traded in early December. no change needed.
+- Dec 11: added apps/web/vercel.json so deep links like /lab, /proof and /stock/:address load the app on Vercel instead of a 404.
