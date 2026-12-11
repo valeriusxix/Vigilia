@@ -1,0 +1,33 @@
+# Build log
+
+## Dec 11, 2026: first pass
+
+Built from AGENT.md. Everything is on Base Sepolia (N8). Nothing has been deployed, funded or registered.
+
+### Done
+
+- **Monorepo**: pnpm, TypeScript strict. `packages/engine` (34 tests), `packages/shared` (4 tests).
+- **API** (`apps/api`): free and paid routes, x402 payment middleware, input checked before any 402, a failed check returns 5xx and never settles (N9, tested). Own wallets are counted apart from external payers (N12, tested). Answers are hashed (RFC 8785 + keccak256) and queued for the ledger. 13 tests, including a real `@x402/fetch` client paying `/v1/risk` against the real middleware with a fake facilitator.
+- **Ledger** (`contracts`): `VigiliaLedger` plus Foundry tests and a deploy script that refuses any chain but Base Sepolia.
+- **Agent demo** (`apps/agent-demo`): one run, three paid calls per stock, prints each 402 and each receipt. Refuses to run unless the API is on Base Sepolia.
+- **Scripts**: `verify-feeds` (checks every feed onchain: chain, decimals, description, price, age) and `calibrate` (sets the "still live" age from 14 days of real update gaps).
+- **Web** (`apps/web`): the Watch (3D scene behind a poster, with a DOM rail that mirrors every lantern), the stock sheet with the $0.01 quote, the Risk Lab with $0.03 / $0.10 checks, the Ledger page (re-hashes the answer in the browser and reads the `Attested` event from Base), and the agents page. Every payment state from AGENT.md 7.5 is handled. First paint is about 93 KB of gzipped JS; three.js and the wallet code load later.
+
+### Waiting on Val
+
+1. Run `pnpm verify-feeds --from-nav-feeds` on your machine. This environment can't reach mainnet.base.org or Base's API, so `config/feeds.base-mainnet.json` is empty and the site shows no prices until this runs.
+2. Run `pnpm calibrate --write` after that.
+3. Add the Base sequencer uptime feed address to the feeds file (from Chainlink's docs only, N5).
+4. Run the contract tests: `cd contracts && npm install && npm test`. The Solidity compiler download was blocked here, so they haven't run yet.
+5. Fund a Sepolia deployer with testnet ETH and deploy the ledger. Put the address in `LEDGER_ADDRESS` and `VITE_LEDGER_ADDRESS`.
+6. Fill in `.env`: `X402_PAY_TO`, `ANTHROPIC_API_KEY`, `ATTESTER_PRIVATE_KEY` (testnet ETH only), `OWN_WALLETS`, `DEMO_PRIVATE_KEY` (with test USDC from Circle's faucet).
+7. Pick hosting (Railway or similar for the API, Vercel for the site).
+8. Decide on mainnet. Nothing moves there without your go-ahead.
+
+### Notes and choices
+
+- Gap risk for the 95% move shows 5.07% where AGENT.md's worked example says 5.08%. It's rounding; the test pins 5.07.
+- The ceiling for how old a "live" price may be is 90,720 s (24 h heartbeat + 5%) until `calibrate` replaces it.
+- The site talks to an injected browser wallet through viem. wagmi with the Coinbase Wallet connector, bloom and the other postprocessing, and the scroll story on the home page are left for the next pass.
+- The web app typechecks and builds, but it hasn't been run against a live API here, because the feeds can't be read from this environment.
+- No bot, no posting, nothing on mainnet.
