@@ -1,0 +1,19 @@
+{
+  "_note": "Feed session model for Chainlink's 24/5 tokenized-equity feeds. One session per US trading day D, from (D-1) 20:00 to D 20:00 America/New_York, i.e. Sunday 20:00 ET to Friday 20:00 ET. Boundaries are an assumption until scripts/calibrate-heartbeat.ts confirms them. Holidays: NYSE full-day closures from ICE's 2026-2028 calendar announcement. Early closes (2026-11-27, 2026-12-24, 2027-11-26) are not modelled; the overnight session still runs.",
+  "timezone": "America/New_York",
+  "sessionBoundary": "20:00",
+  "holidays": [
+    "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25",
+    "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25",
+    "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31",
+    "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"
+  ],
+  "liveness": {
+    "_note": "Base docs: during market hours feeds update on a 0.5% deviation or a 24-hour heartbeat, so a quiet feed can legitimately go hours without an update. Default maxLiveAge is the heartbeat plus 5%. calibrate-heartbeat.ts writes per-token values into maxLiveAgeSeconds.",
+    "defaultMaxLiveAgeSeconds": 90720,
+    "minSeconds": 600,
+    "maxSeconds": 90720,
+    "maxLiveAgeSeconds": {}
+  },
+  "risk": { "kappa": 1.0, "low": 0.03, "moderate": 0.07, "high": 0.12 }
+}

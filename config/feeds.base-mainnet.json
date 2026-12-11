@@ -1,0 +1,6 @@
+{
+  "_note": "Chainlink tokenized-equity feed proxy per B20 token address on Base mainnet (chain 8453). Fill from an official source only (AGENT.md N5): Base's Tokenized Stocks API GET /v1/tokenized-stocks/nav-feeds or Chainlink's 'Base Tokenized Equities (Coinbase B20)' docs page. Run `pnpm verify-feeds` after any change. Left empty on purpose: the build session that wrote this could not reach either source.",
+  "chainId": 8453,
+  "sequencerUptimeFeed": null,
+  "feeds": []
+}
