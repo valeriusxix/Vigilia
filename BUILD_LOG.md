@@ -46,3 +46,7 @@ Built from AGENT.md. Everything is on Base Sepolia (N8). Nothing has been deploy
 - first local run against live data (PC): all 13 stocks listed, none stale, but 3–4 had no price on each load. the free base rpc was answering 429 to the burst of separate reads. reads made in the same tick now go out as one Multicall3 call, and a 429 is retried with backoff (4 tries).
 - round history: a read that fails for any reason other than a revert (a 429, a timeout) now fails the paid call with a 502 (not charged) instead of quietly answering on a short history.
 - home page: on screens 1024px and wider the camera sits left so the ring of lanterns lands to the right of the headline, and the copy has a soft dark scrim behind it.
+- recheck on the PC after the batching fix: 13 of 13 priced and LIVE in five checks, no 429s, history loaded for all 13 (122 requests). lanterns no longer behind the headline.
+- the camera shift pushed two front-right lanterns off the edge, so the wide view now shifts less (x -1.5) from a bit further back (z 12.5).
+- history cap raised from 300 to 1,000 rounds. 300 covered only 3–4 days for ANT, CRCL, MSTR and SNDK, short of the 7-day lookback.
+- checked SNDK: the feed reports the token price (share price × multiplier, per Base's B20 spec), so $699.04 with a multiplier of 8 is about $87 a share, in line with where SNDK traded in early December. no change needed.

@@ -11,8 +11,9 @@ import { Sky } from "./Sky";
 
 // On wide screens the home view slides left so the ring sits to the right of the headline.
 const homeView = (wide: boolean) => {
-  const x = wide ? -2.4 : 0;
-  return { pos: [x, 3.4, 11] as const, target: [x, 1.4, 0] as const };
+  // -2.4 at z 11 pushed the front-right lanterns off the edge; a smaller shift from further back keeps the whole ring in frame.
+  const x = wide ? -1.5 : 0;
+  return { pos: [x, wide ? 3.6 : 3.4, wide ? 12.5 : 11] as const, target: [x, 1.4, 0] as const };
 };
 const isWide = () => typeof window !== "undefined" && window.innerWidth >= 1024;
 

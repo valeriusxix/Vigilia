@@ -1,7 +1,7 @@
 import { isSessionOpen, sameOpenRun } from "./calendar";
 import type { Calendar, Round, VolConfig, VolResult } from "./types";
 
-export const DEFAULT_VOL_CONFIG: VolConfig = { lookbackDays: 7, maxRounds: 300, minInSessionPairs: 20, minGapPairs: 4 };
+export const DEFAULT_VOL_CONFIG: VolConfig = { lookbackDays: 7, maxRounds: 1000, minInSessionPairs: 20, minGapPairs: 4 };
 
 /**
  * Hourly volatility from feed round history (AGENT.md 6.4):

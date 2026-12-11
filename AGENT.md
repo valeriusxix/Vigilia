@@ -190,7 +190,7 @@ else                                                → STALE    (unexpected; wa
 ### 6.4 Volatility and gap risk
 
 Use round history from the feed (cache per token for 10 minutes):
-1. Walk back from the latest round with `getRoundData` until 7 days or 300 rounds, whichever comes first. Handle reverted/missing rounds by skipping them.
+1. Walk back from the latest round with `getRoundData` until 7 days or 1,000 rounds, whichever comes first (300 covered only 3–4 days for the busier feeds). Handle reverted/missing rounds by skipping them.
 2. Split consecutive pairs into **in-session** pairs (both points inside the same open window) and **gap** pairs (the pair spans a closed window).
 3. `sigmaHourly = sqrt( Σ r_i² / Σ Δt_i )` over in-session pairs, with `r_i = ln(p_i / p_{i-1})` and `Δt_i` in hours.
 4. `hoursToReopen` = hours until `nextExpectedLiveAt` (use 1 when LIVE, so the read covers the next hour).

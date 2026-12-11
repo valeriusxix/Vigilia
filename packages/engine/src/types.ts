@@ -52,7 +52,7 @@ export interface Round {
 
 export interface VolConfig {
   lookbackDays: number; // 7
-  maxRounds: number; // 300
+  maxRounds: number; // 1000
   minInSessionPairs: number; // 20
   minGapPairs: number; // 4
 }
