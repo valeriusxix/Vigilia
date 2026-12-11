@@ -2,5 +2,71 @@
   "_note": "Chainlink tokenized-equity feed proxy per B20 token address on Base mainnet (chain 8453). Fill from an official source only (AGENT.md N5): Base's Tokenized Stocks API GET /v1/tokenized-stocks/nav-feeds or Chainlink's 'Base Tokenized Equities (Coinbase B20)' docs page. Run `pnpm verify-feeds` after any change. Left empty on purpose: the build session that wrote this could not reach either source.",
   "chainId": 8453,
   "sequencerUptimeFeed": null,
-  "feeds": []
+  "feeds": [
+    {
+      "ticker": "AAPL",
+      "token": "0xb200000000000000000000c2e324d24d7eecd1fb",
+      "feed": "0x787f13dea48db0897cbcdd985de77809d837f988"
+    },
+    {
+      "ticker": "AMZN",
+      "token": "0xb200000000000000000000d9192b6b456483c2e8",
+      "feed": "0x06a8e4b3abb3b7543d8396fb2b763d22820cb295"
+    },
+    {
+      "ticker": "ANT",
+      "token": "0xb20000000000000000000016e38fd364d271ba28",
+      "feed": "0xeedc7412e991a3f2bd693eb2ac7fb0f27d4660da"
+    },
+    {
+      "ticker": "CRCL",
+      "token": "0xb20000000000000000000019f6e7c675b73c2e4d",
+      "feed": "0x0231cf2635d1e17bb5c2462cc7504ba1fbd61f33"
+    },
+    {
+      "ticker": "GOOGL",
+      "token": "0xb2000000000000000000002d0ba3164cc74f58b7",
+      "feed": "0x5bf49e0ffa937ce2fff033c739ad7c634c4d34f2"
+    },
+    {
+      "ticker": "INTC",
+      "token": "0xb2000000000000000000004aff16039ba04bdfbc",
+      "feed": "0xab657c39bac0d5886250d70849e2e3e008f2eecb"
+    },
+    {
+      "ticker": "META",
+      "token": "0xb2000000000000000000008bc8786b856e61707c",
+      "feed": "0x6526ae6797a76123638b863aee4dd27ba4e4b27d"
+    },
+    {
+      "ticker": "MSFT",
+      "token": "0xb200000000000000000000ab99cfa739e253872b",
+      "feed": "0xeb10a6c9aa7e537aed766c08c35dae35b321b18c"
+    },
+    {
+      "ticker": "MSTR",
+      "token": "0xb2000000000000000000004884b426556b92883d",
+      "feed": "0xb3ce282cd188b35da0e38d8bc7d58e33173d202a"
+    },
+    {
+      "ticker": "NVDA",
+      "token": "0xb20000000000000000000078ee7ce2fe4908108c",
+      "feed": "0x04689a41629776563e6822f76f2e57d148d28513"
+    },
+    {
+      "ticker": "SNDK",
+      "token": "0xb200000000000000000000397293cb8cda9a10c5",
+      "feed": "0x388b0dc46c0fb05a74bee0994fa5b02c6fcca2ea"
+    },
+    {
+      "ticker": "SPCX",
+      "token": "0xb2000000000000000000007b9fcbd005511acbd5",
+      "feed": "0x6a634b235903c4ad6376892180d6ff8612e3fa68"
+    },
+    {
+      "ticker": "TSLA",
+      "token": "0xb2000000000000000000001e800a7f5189430cd0",
+      "feed": "0xfaf869185383a24f8cb00e27bda6b63b9905dcb4"
+    }
+  ]
 }
