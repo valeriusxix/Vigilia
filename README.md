@@ -18,7 +18,7 @@ tokenized stocks trade 24/7 on base,their price feeds doesn't. vigilia keeps wat
 
 ## run it
 
-needs node 20+ and pnpm 10.
+needs node 22.13+ and pnpm 10.
 
 ```bash
 pnpm install

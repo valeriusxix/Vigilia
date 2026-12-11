@@ -31,3 +31,8 @@ Built from AGENT.md. Everything is on Base Sepolia (N8). Nothing has been deploy
 - The site talks to an injected browser wallet through viem. wagmi with the Coinbase Wallet connector, bloom and the other postprocessing, and the scroll story on the home page are left for the next pass.
 - The web app typechecks and builds, but it hasn't been run against a live API here, because the feeds can't be read from this environment.
 - No bot, no posting, nothing on mainnet.
+
+## Dec 11, afternoon
+
+- swapped better-sqlite3 for node's built-in `node:sqlite`. `pnpm install` on windows was trying to compile better-sqlite3 with node-gyp, which isn't on the PC. no native build step now.
+- node floor is 22.13 (`.nvmrc` 22). node 20 can't load `node:sqlite`.

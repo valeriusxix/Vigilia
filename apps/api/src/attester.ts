@@ -83,7 +83,7 @@ export function getAttestation(db: Db, requestId: string) {
 }
 
 export function recentAttestations(db: Db, limit: number) {
-  const rows = db.prepare(`SELECT * FROM attestations ORDER BY created_at DESC LIMIT ?`).all(limit) as Row[];
+  const rows = db.prepare(`SELECT * FROM attestations ORDER BY created_at DESC LIMIT ?`).all(limit) as unknown as Row[];
   return rows.map((r) => present(r, false));
 }
 
@@ -173,7 +173,7 @@ export class Attester {
     try {
       const rows = this.db
         .prepare(`SELECT * FROM attestations WHERE state IN ('pending','sent') AND next_attempt_at <= ? ORDER BY created_at LIMIT ?`)
-        .all(Date.now(), MAX_BATCH) as Row[];
+        .all(Date.now(), MAX_BATCH) as unknown as Row[];
       if (rows.length === 0) return;
 
       // A row may already be onchain if an earlier send landed after its receipt timed out.

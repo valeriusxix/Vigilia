@@ -111,7 +111,7 @@ Pin exact versions at install time and record them in `BUILD_LOG.md`. Use the cu
 |---|---|
 | Language | TypeScript everywhere (strict mode), Node 20+ |
 | Monorepo | pnpm workspaces |
-| API | Express, `@x402/express`, `@x402/core`, `@x402/evm`, viem, zod, pino, helmet, cors, better-sqlite3, `canonicalize` (RFC 8785 JSON canonicalization), `@anthropic-ai/sdk` |
+| API | Express, `@x402/express`, `@x402/core`, `@x402/evm`, viem, zod, pino, helmet, cors, `node:sqlite` (built in), `canonicalize` (RFC 8785 JSON canonicalization), `@anthropic-ai/sdk` |
 | Engine | Pure TypeScript package, no I/O; vitest |
 | Contracts | Solidity ^0.8.24, Foundry (forge, cast), no upgradeability |
 | Web | Vite, React 18+, react-router, three, `@react-three/fiber`, `@react-three/drei`, `@react-three/postprocessing`, GSAP (ScrollTrigger) for scroll choreography, wagmi + viem for the wallet, `@x402/fetch` + `@x402/core` + `@x402/evm` for in-browser payment, TanStack Query for data, Zustand for scene state |
