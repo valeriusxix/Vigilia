@@ -31,6 +31,13 @@ const log = pino({ level: "warn" });
 const client = createPublicClient({ chain: base, transport: http(rpc, { timeout: 15_000 }) }) as PublicClient;
 const api = new BaseStocksApi(apiUrl, log);
 
+/** "Coinbase TSLA / USD" mentions TSLA; "BRK.B" also matches "BRK B" or "BRKB". */
+function descMentions(desc: string, ticker: string): boolean {
+  const d = desc.toUpperCase();
+  const t = ticker.toUpperCase();
+  return [t, t.replace(/\./g, " "), t.replace(/\./g, ""), t.replace(/\./g, "/")].some((v) => d.includes(v));
+}
+
 function age(sec: number): string {
   const s = Math.floor(Date.now() / 1000) - sec;
   if (s < 3600) return `${Math.round(s / 60)} min`;
@@ -54,7 +61,7 @@ async function check(e: Entry, listed: Map<string, string>): Promise<string[]> {
     }
     const price = Number(r.answer) / 10 ** r.decimals;
     console.log(`  ${(ticker ?? e.ticker).padEnd(6)} ${e.feed}  "${desc}"  answer ${price}  updated ${new Date(r.updatedAt * 1000).toISOString()} (${age(r.updatedAt)} ago)`);
-    if (ticker && desc && !desc.toUpperCase().includes(ticker)) problems.push(`description "${desc}" does not mention ${ticker}; check by hand`);
+    if (ticker && desc && !descMentions(desc, ticker)) problems.push(`description "${desc}" does not mention ${ticker}; check by hand`);
   } catch (err) {
     problems.push(`feed read failed: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -73,7 +80,11 @@ async function main() {
   if (fromNav) {
     const nav = await api.navFeeds();
     console.log(`nav-feeds: ${nav.length} rows`);
-    entries = nav.map((n) => ({ ticker: listed.get(n.token) ?? "", token: n.token, feed: n.feed }));
+    // A nav-feeds row whose token isn't in the live list isn't tradable on Base right now:
+    // leave it out with a warning instead of failing the whole run.
+    const unlisted = nav.filter((n) => !listed.has(n.token));
+    for (const n of unlisted) console.warn(`    SKIP ${n.token}: has a nav feed but is not in Base's live token list, left out`);
+    entries = nav.filter((n) => listed.has(n.token)).map((n) => ({ ticker: listed.get(n.token)!, token: n.token, feed: n.feed }));
   }
   if (entries.length === 0) {
     console.error("No feeds to check. Run with --from-nav-feeds, or copy addresses from Chainlink's docs page.");

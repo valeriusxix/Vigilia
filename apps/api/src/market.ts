@@ -130,7 +130,8 @@ export class LiveMarket implements MarketData {
       multiplierChangeScheduled: mult?.changeScheduled ?? false,
       paused: isPricePaused(t.pausedFeatures),
       sequencerDown: seq,
-      maxLiveAgeSeconds: live.maxLiveAgeSeconds[t.ticker] ?? live.defaultMaxLiveAgeSeconds,
+      // calibrate writes these keyed by token address; ticker keys still work if set by hand
+      maxLiveAgeSeconds: live.maxLiveAgeSeconds[address.toLowerCase()] ?? live.maxLiveAgeSeconds[t.ticker] ?? live.defaultMaxLiveAgeSeconds,
     };
     this.latestCache.set(address, { at: Date.now(), value });
     return value;

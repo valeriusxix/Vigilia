@@ -4,7 +4,10 @@ import type { Logger } from "pino";
 
 export interface BaseToken {
   address: `0x${string}`;
+  /** The underlying stock's ticker (TSLA). Base symbols add a lowercase "c" (TSLAc); see `symbol`. */
   ticker: string;
+  /** The token symbol exactly as Base lists it (TSLAc, BRK.Bc). */
+  symbol: string;
   name: string;
   decimals: number;
   multiplierWad: bigint | null;
@@ -26,6 +29,32 @@ function firstArray(json: unknown): Record<string, unknown>[] {
   }
   return [];
 }
+
+/** "TSLAc" -> "TSLA", "BRK.Bc" -> "BRK.B". Base appends a lowercase c to the underlying ticker. */
+export function underlyingTicker(symbol: string): string {
+  const s = symbol.trim();
+  return (/^[A-Z0-9.\-]+c$/.test(s) ? s.slice(0, -1) : s).toUpperCase();
+}
+
+/** Finds a next-page token wherever the API puts it (top level or one object down). */
+export function nextPageToken(json: unknown): string | null {
+  if (!json || typeof json !== "object" || Array.isArray(json)) return null;
+  const keys = ["next_page_token", "nextPageToken", "next_cursor", "cursor"];
+  const look = (o: Record<string, unknown>) => {
+    for (const k of keys) if (typeof o[k] === "string" && o[k]) return o[k] as string;
+    return null;
+  };
+  const top = json as Record<string, unknown>;
+  const hit = look(top);
+  if (hit) return hit;
+  for (const v of Object.values(top)) if (v && typeof v === "object" && !Array.isArray(v)) {
+    const inner = look(v as Record<string, unknown>);
+    if (inner) return inner;
+  }
+  return null;
+}
+
+const MAX_PAGES = 50;
 
 /** Multiplier may arrive as a decimal ("1.0") or WAD-scaled integer ("1000000000000000000"). */
 export function parseMultiplier(v: unknown): bigint | null {
@@ -55,17 +84,49 @@ export class BaseStocksApi {
     return res.json();
   }
 
+  /**
+   * Reads every page. The list endpoint returns a page at a time with a next_page_token;
+   * stops when there is no token, a page adds nothing new, or MAX_PAGES is reached.
+   */
+  private async getAll(path: string, key: (r: Record<string, unknown>) => string | null): Promise<Record<string, unknown>[]> {
+    const out: Record<string, unknown>[] = [];
+    const seen = new Set<string>();
+    let token: string | null = null;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const sep = path.includes("?") ? "&" : "?";
+      const json = await this.get(token ? `${path}${sep}page_token=${encodeURIComponent(token)}` : path);
+      let added = 0;
+      for (const r of firstArray(json)) {
+        const k = key(r);
+        if (k && seen.has(k)) continue;
+        if (k) seen.add(k);
+        out.push(r);
+        added++;
+      }
+      const next = nextPageToken(json);
+      if (!next || next === token || added === 0) break;
+      token = next;
+      if (page === MAX_PAGES - 1) this.log.warn({ path, pages: MAX_PAGES }, "stopped paging the Base API at the page limit");
+    }
+    return out;
+  }
+
   async list(): Promise<BaseToken[]> {
     if (this.listCache && Date.now() - this.listCache.at < this.ttlMs) return this.listCache.tokens;
-    const rows = firstArray(await this.get(""));
+    const rows = await this.getAll("", (r) => {
+      const a = r.contract_address ?? r.address;
+      return isAddress(a) ? a.toLowerCase() : null;
+    });
     const tokens: BaseToken[] = [];
     for (const r of rows) {
       const address = r.contract_address ?? r.address;
       if (!isAddress(address)) continue;
       const paused = Array.isArray(r.paused_features) ? r.paused_features.filter((x): x is string => typeof x === "string") : [];
+      const symbol = String(r.symbol ?? r.ticker ?? "");
       tokens.push({
         address: address.toLowerCase() as `0x${string}`,
-        ticker: String(r.symbol ?? r.ticker ?? "").toUpperCase(),
+        ticker: underlyingTicker(symbol),
+        symbol,
         name: String(r.name ?? ""),
         decimals: Number(r.decimals ?? 18),
         multiplierWad: parseMultiplier(r.multiplier),
@@ -79,7 +140,10 @@ export class BaseStocksApi {
 
   /** Official feed addresses per token (N5). Tolerant of field names; logs what it skips. */
   async navFeeds(): Promise<NavFeed[]> {
-    const rows = firstArray(await this.get("/nav-feeds"));
+    const rows = await this.getAll("/nav-feeds", (r) => {
+      const t = r.contract_address ?? r.token_address ?? r.token;
+      return isAddress(t) ? t.toLowerCase() : null;
+    });
     const out: NavFeed[] = [];
     for (const r of rows) {
       const token = r.contract_address ?? r.token_address ?? r.token;

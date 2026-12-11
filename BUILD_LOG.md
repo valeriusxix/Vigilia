@@ -36,3 +36,8 @@ Built from AGENT.md. Everything is on Base Sepolia (N8). Nothing has been deploy
 
 - swapped better-sqlite3 for node's built-in `node:sqlite`. `pnpm install` on windows was trying to compile better-sqlite3 with node-gyp, which isn't on the PC. no native build step now.
 - node floor is 22.13 (`.nvmrc` 22). node 20 can't load `node:sqlite`.
+- feed check fixes after the first real run on the PC (0 of 14 feeds passed):
+  - base lists symbols with a lowercase c (TSLAc). tickers are now the underlying (TSLA), and the raw symbol is kept as `symbol`.
+  - the token list comes in pages. it only read the first 100 of ~498 before; it now follows `next_page_token` (sent back as `page_token`). the same goes for nav-feeds. it stops when a page adds nothing new, so if the page parameter name is wrong you'd see a short list, not a hang.
+  - a nav feed for a token that isn't in the live list (COIN, on that run) is skipped with a warning and doesn't fail the run.
+  - `pnpm calibrate --write` keys liveness by token address; the API was looking it up by ticker. it reads both now.
