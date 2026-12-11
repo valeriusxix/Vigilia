@@ -64,7 +64,13 @@ export class LiveMarket implements MarketData {
       log: Logger;
     },
   ) {
-    this.client = createPublicClient({ chain: base, transport: http(opts.rpcUrl, { timeout: 8000, retryCount: 2 }) }) as PublicClient;
+    // The free Base RPC answers 429 when a burst of separate calls arrives at once. Reads made in
+    // the same tick are folded into one Multicall3 call, and a 429 is retried with backoff.
+    this.client = createPublicClient({
+      chain: base,
+      batch: { multicall: { wait: 16, batchSize: 4096 } },
+      transport: http(opts.rpcUrl, { timeout: 10_000, retryCount: 4, retryDelay: 400 }),
+    }) as PublicClient;
     this.api = new BaseStocksApi(opts.apiUrl, opts.log);
     for (const f of opts.feeds.feeds) this.feedMap.set(f.token, f.feed);
   }

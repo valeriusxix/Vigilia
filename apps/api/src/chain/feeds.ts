@@ -1,5 +1,5 @@
 import type { Round } from "@vigilia/engine";
-import type { PublicClient } from "viem";
+import { BaseError, ContractFunctionRevertedError, type PublicClient } from "viem";
 import { aggregatorV3Abi, b20Abi } from "./abis";
 
 export interface LatestRound extends Round {
@@ -46,6 +46,9 @@ export async function walkBack(
     let reachedFloor = false;
     for (const r of results) {
       if (r.status !== "fulfilled") {
+        // A reverted round is a gap in the feed and can be skipped. Anything else (a 429, a
+        // timeout) means we couldn't read it, so fail rather than answer on a short history.
+        if (!isRevert(r.reason)) throw new RoundHistoryError(feed, r.reason);
         misses++;
         continue;
       }
@@ -64,6 +67,17 @@ export async function walkBack(
     if (reachedFloor) break;
   }
   return out.sort((a, b) => a.updatedAt - b.updatedAt);
+}
+
+export class RoundHistoryError extends Error {
+  constructor(feed: string, cause: unknown) {
+    super(`could not read round history for ${feed}: ${cause instanceof Error ? cause.message.split("\n")[0] : String(cause)}`);
+    this.name = "RoundHistoryError";
+  }
+}
+
+export function isRevert(err: unknown): boolean {
+  return err instanceof BaseError && err.walk((e) => e instanceof ContractFunctionRevertedError) instanceof ContractFunctionRevertedError;
 }
 
 export interface MultiplierRead {

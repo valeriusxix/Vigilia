@@ -9,7 +9,12 @@ import { Obelisk } from "./Obelisk";
 import { C } from "./palette";
 import { Sky } from "./Sky";
 
-const HOME = { pos: [0, 3.4, 11] as const, target: [0, 1.4, 0] as const };
+// On wide screens the home view slides left so the ring sits to the right of the headline.
+const homeView = (wide: boolean) => {
+  const x = wide ? -2.4 : 0;
+  return { pos: [x, 3.4, 11] as const, target: [x, 1.4, 0] as const };
+};
+const isWide = () => typeof window !== "undefined" && window.innerWidth >= 1024;
 
 function Rig({ compact }: { compact: boolean }) {
   const ref = useRef<CameraControls>(null);
@@ -24,7 +29,8 @@ function Rig({ compact }: { compact: boolean }) {
     const i = stocks.findIndex((s) => s.address === selected);
     const animate = !reduced;
     if (i < 0) {
-      void c.setLookAt(...HOME.pos, ...HOME.target, animate);
+      const home = homeView(isWide());
+      void c.setLookAt(...home.pos, ...home.target, animate);
       return;
     }
     const p = lanternPosition(i, stocks.length);
@@ -65,7 +71,7 @@ export default function Scene({ onSelect }: { onSelect: (address: string) => voi
       aria-hidden="true"
       dpr={[1, tier === "high" ? 1.75 : 1.25]}
       gl={{ antialias: true, powerPreference: "high-performance" }}
-      camera={{ position: [...HOME.pos], fov: compact ? 55 : 42, near: 0.1, far: 300 }}
+      camera={{ position: [...homeView(isWide()).pos], fov: compact ? 55 : 42, near: 0.1, far: 300 }}
       onCreated={({ gl }) => {
         gl.toneMapping = ACESFilmicToneMapping;
         gl.outputColorSpace = SRGBColorSpace;

@@ -172,6 +172,15 @@
 .watch-copy > * {
   pointer-events: auto;
 }
+/* A soft scrim so lanterns drifting behind the copy never cut into the text. */
+.watch-copy::before {
+  content: "";
+  position: absolute;
+  inset: -2rem -6rem -2rem -2rem;
+  z-index: -1;
+  background: radial-gradient(ellipse at 30% 50%, color-mix(in srgb, var(--ink) 82%, transparent) 0%, color-mix(in srgb, var(--ink) 55%, transparent) 55%, transparent 80%);
+  pointer-events: none;
+}
 .watch-copy h1 {
   font-size: var(--step-4);
   margin: 0 0 var(--space-2);
