@@ -8,7 +8,7 @@ tokenized stocks trade 24/7 on base,their price feeds doesn't. vigilia keeps wat
 | | |
 |---|---|
 | `apps/api` | the paid API. express + x402. free routes for the watch list and the ledger, paid routes for quote ($0.01), risk ($0.03) and advise ($0.10). a check that fails returns 5xx and you're not charged. |
-| `apps/web` | the site. a 3D watch over the seven stocks, a risk lab, a ledger page that re-hashes every answer in your browser and checks it against base, and a page for agents. |
+| `apps/web` | the site. a 3D watch over the tokenized stocks, a risk lab, a ledger page that re-hashes every answer in your browser and checks it against base, and a page for agents. |
 | `apps/agent-demo` | a tiny agent that pays the API end to end with test USDC. runs once, prints every 402 and every receipt. |
 | `packages/engine` | the math: feed status, market calendar, volatility, gap risk, liquidation numbers. no network, fully tested. |
 | `packages/shared` | schemas, constants, the canonical JSON hash and the ledger ABI. the API and the site use the same code. |
@@ -30,7 +30,7 @@ pnpm dev:web                         # http://localhost:5173
 ```
 
 no `X402_PAY_TO` → the paid routes answer for free (local only, it refuses to start that way in production).
-no `ANTHROPIC_API_KEY` → `/v1/advise` says the advisory is unavailable and doesn't charge.
+no `ANTHROPIC_API_KEY` (or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` for a gateway like orbio) → `/v1/advise` says the advisory is unavailable and doesn't charge.
 no `LEDGER_ADDRESS` / `ATTESTER_PRIVATE_KEY` → answers still work, they just aren't written onchain.
 
 the ledger:

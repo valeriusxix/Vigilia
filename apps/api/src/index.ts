@@ -19,7 +19,7 @@ const env = loadEnv();
 const log = pino({
   level: env.LOG_LEVEL,
   redact: {
-    paths: ["*.privateKey", "*.apiKey", "*.ATTESTER_PRIVATE_KEY", "*.ANTHROPIC_API_KEY", "*.CDP_API_KEY_SECRET", "req.headers.authorization", 'req.headers["payment-signature"]'],
+    paths: ["*.privateKey", "*.apiKey", "*.ATTESTER_PRIVATE_KEY", "*.ANTHROPIC_API_KEY", "*.ANTHROPIC_AUTH_TOKEN", "*.CDP_API_KEY_SECRET", "req.headers.authorization", 'req.headers["payment-signature"]'],
     censor: "[redacted]",
   },
 });
@@ -47,8 +47,15 @@ const attester = new Attester(db, {
 });
 attester.start();
 
-const advisor = env.ANTHROPIC_API_KEY ? new ClaudeAdvisor(env.ANTHROPIC_API_KEY, env.ANTHROPIC_MODEL) : null;
-if (!advisor) log.warn("advisor disabled: ANTHROPIC_API_KEY not set; /v1/advise returns 503 and is never charged");
+const advisor =
+  env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN
+    ? new ClaudeAdvisor(
+        { apiKey: env.ANTHROPIC_API_KEY, authToken: env.ANTHROPIC_AUTH_TOKEN, baseURL: env.ANTHROPIC_BASE_URL },
+        env.ANTHROPIC_MODEL,
+      )
+    : null;
+if (!advisor) log.warn("advisor disabled: no ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN; /v1/advise returns 503 and is never charged");
+else if (env.ANTHROPIC_BASE_URL) log.info({ host: new URL(env.ANTHROPIC_BASE_URL).host }, "advisor via gateway");
 
 const network = networkFor(env);
 const payment = env.X402_PAY_TO

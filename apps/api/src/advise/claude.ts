@@ -22,12 +22,25 @@ export function clamp(s: string, max: number): string {
 export class ClaudeAdvisor implements Advisor {
   private readonly client: Anthropic;
 
+  private readonly viaGateway: boolean;
+
+  /**
+   * Either a direct Anthropic key, or a gateway (such as Orbio) that takes a bearer token
+   * at its own base URL. Unset values are passed as null so nothing is read from elsewhere.
+   */
   constructor(
-    apiKey: string,
+    opts: { apiKey?: string; authToken?: string; baseURL?: string },
     private readonly model: string,
   ) {
+    this.viaGateway = Boolean(opts.baseURL);
     // 25 s budget; no SDK retries, a slow advisory should fail fast and not charge.
-    this.client = new Anthropic({ apiKey, timeout: 25_000, maxRetries: 0 });
+    this.client = new Anthropic({
+      apiKey: opts.apiKey ?? null,
+      authToken: opts.authToken ?? null,
+      baseURL: opts.baseURL ?? null,
+      timeout: 25_000,
+      maxRetries: 0,
+    });
   }
 
   async advise(risk: RiskResponse): Promise<Advisory> {
@@ -39,8 +52,8 @@ export class ClaudeAdvisor implements Advisor {
       response = await this.client.beta.messages.create({
         model: this.model,
         max_tokens: 2000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
+        // Server-side refusal fallback is an Anthropic beta; a gateway may not pass it through.
+        ...(this.viaGateway ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
         system: ADVISE_SYSTEM_PROMPT,
         output_config: { effort: "low", format: { type: "json_schema", schema: ADVISORY_JSON_SCHEMA } },
         messages: [{ role: "user", content: JSON.stringify(input) }],

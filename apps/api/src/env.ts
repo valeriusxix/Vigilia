@@ -19,6 +19,9 @@ const envSchema = z.object({
   LEDGER_ADDRESS: optionalAddress,
   BUILDER_CODE: optionalString,
   ANTHROPIC_API_KEY: optionalString,
+  // A gateway that speaks the Anthropic API (e.g. Orbio): its base URL and bearer token.
+  ANTHROPIC_BASE_URL: z.preprocess((v) => (v === "" ? undefined : v), z.string().url().optional()),
+  ANTHROPIC_AUTH_TOKEN: optionalString,
   ANTHROPIC_MODEL: z.string().default("claude-opus-5-5"),
   DATABASE_PATH: z.string().default("./data/vigilia.sqlite"),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
