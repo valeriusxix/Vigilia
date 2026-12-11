@@ -2,7 +2,7 @@
 // model and maxLiveAge rest on observation rather than assumption.
 //
 //   pnpm calibrate            print the findings
-//   pnpm calibrate --write    also write per-token maxLiveAgeSeconds into market-calendar.json
+//   pnpm calibrate --write    no longer writes liveness limits; every token uses the 24 h heartbeat default
 //
 // For each configured feed it walks back up to 14 days of rounds and reports:
 //   - the median and p90 gap between updates while the session is open
@@ -10,7 +10,7 @@
 //   - any update that landed while the calendar says the session is closed (the model is wrong there)
 //   - the last update before each close and the first after each reopen, in New York time
 import "dotenv/config";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPublicClient, http, type PublicClient } from "viem";
@@ -77,9 +77,9 @@ async function main() {
 
   console.log("\nCompare the session edges with the 20:00 ET boundary in market-calendar.json. Updates while closed mean the model is too narrow.");
   if (write) {
-    cal.liveness.maxLiveAgeSeconds = results;
-    writeFileSync(calPath, `${JSON.stringify(cal, null, 2)}\n`);
-    console.log(`Wrote maxLiveAgeSeconds for ${Object.keys(results).length} token(s). Log the findings in BUILD_LOG.md.`);
+    // 3x the median gap marked healthy feeds stale (a quiet feed can go 24 h between updates),
+    // so the per-token values above are printed for reference only and never written.
+    console.log(`Not writing per-token limits for ${Object.keys(results).length} token(s): every token keeps the ${cal.liveness.maxSeconds}s heartbeat default.`);
   }
 }
 

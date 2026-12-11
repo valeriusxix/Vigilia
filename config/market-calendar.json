@@ -25,25 +25,11 @@
     "2027-12-24"
   ],
   "liveness": {
-    "_note": "Base docs: during market hours feeds update on a 0.5% deviation or a 24-hour heartbeat, so a quiet feed can legitimately go hours without an update. Default maxLiveAge is the heartbeat plus 5%. calibrate-heartbeat.ts writes per-token values into maxLiveAgeSeconds.",
+    "_note": "Base docs: during market hours feeds update on a 0.5% deviation or a 24-hour heartbeat, so a quiet feed can legitimately go hours without an update. Every token uses defaultMaxLiveAgeSeconds (heartbeat plus 5%). A per-token override can go in maxLiveAgeSeconds, keyed by token address, but none is set: 3x the median gap marked healthy feeds stale (Dec 11 calibration).",
     "defaultMaxLiveAgeSeconds": 90720,
     "minSeconds": 600,
     "maxSeconds": 90720,
-    "maxLiveAgeSeconds": {
-      "0xb200000000000000000000c2e324d24d7eecd1fb": 17382,
-      "0xb200000000000000000000d9192b6b456483c2e8": 5223,
-      "0xb20000000000000000000016e38fd364d271ba28": 1077,
-      "0xb20000000000000000000019f6e7c675b73c2e4d": 1350,
-      "0xb2000000000000000000002d0ba3164cc74f58b7": 7476,
-      "0xb2000000000000000000004aff16039ba04bdfbc": 2070,
-      "0xb2000000000000000000008bc8786b856e61707c": 4143,
-      "0xb200000000000000000000ab99cfa739e253872b": 6573,
-      "0xb2000000000000000000004884b426556b92883d": 993,
-      "0xb20000000000000000000078ee7ce2fe4908108c": 1983,
-      "0xb200000000000000000000397293cb8cda9a10c5": 900,
-      "0xb2000000000000000000007b9fcbd005511acbd5": 2613,
-      "0xb2000000000000000000001e800a7f5189430cd0": 2883
-    }
+    "maxLiveAgeSeconds": {}
   },
   "risk": {
     "kappa": 1,

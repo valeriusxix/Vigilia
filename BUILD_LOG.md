@@ -41,3 +41,5 @@ Built from AGENT.md. Everything is on Base Sepolia (N8). Nothing has been deploy
   - the token list comes in pages. it only read the first 100 of ~498 before; it now follows `next_page_token` (sent back as `page_token`). the same goes for nav-feeds. it stops when a page adds nothing new, so if the page parameter name is wrong you'd see a short list, not a hang.
   - a nav feed for a token that isn't in the live list (COIN, on that run) is skipped with a warning and doesn't fail the run.
   - `pnpm calibrate --write` keys liveness by token address; the API was looking it up by ticker. it reads both now.
+- verified feed list pushed from the PC run (fc1f5c2): 13 feeds verified, all 498 tokens read, contract tests 13/13.
+- dropped the calibrated freshness limits. 3x the median gap would have shown 6 of 13 feeds (AAPL, TSLA, NVDA, MSTR, SPCX, ANT) as stale with the market open, since these feeds only update on a 0.5% move or every 24 h. every token now uses the 25.2 h default, and `calibrate --write` prints the per-token numbers but doesn't write them. tradeoff: a feed that really breaks in open hours can take up to a day to show stale.

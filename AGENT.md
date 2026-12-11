@@ -184,7 +184,7 @@ else                                                → STALE    (unexpected; wa
 ```
 
 - **Session windows** live in `config/market-calendar.json`, in America/New_York time. Default model of Chainlink's 24/5 coverage: open from **Sunday 20:00 ET to Friday 20:00 ET**, closed on full-day US market holidays. This is an assumption: Chainlink's page says the feeds cover regular, pre-market, post-market and overnight sessions but does not publish exact boundaries. `calibrate-heartbeat.ts` must confirm it against observed `updatedAt` history (walk back with `getRoundData`), and you adjust the config to what you observe. Log the result.
-- **maxLiveAge** per token = 3 × the median gap between consecutive updates observed during open hours, clamped to [600 s, 7200 s]. Default 3600 s until calibrated.
+- **maxLiveAge** = 90,720 s (the 24 h heartbeat plus 5%) for every token. Dec 11: per-token limits at 3 × the median gap marked healthy feeds stale, because a quiet feed only updates on a 0.5% move or the 24 h heartbeat. A feed that truly breaks in open hours can take up to a day to show stale.
 - `nextExpectedLiveAt`: the next session open from the calendar (null when LIVE).
 
 ### 6.4 Volatility and gap risk
@@ -577,7 +577,7 @@ Work in this order. Each phase ends with a commit and a `BUILD_LOG.md` entry.
 
 **Phase 1 — Thursday 22:00–01:00: engine + contract**
 - `packages/engine` with full unit tests (status machine with LIVE/FROZEN/STALE/PAUSED fixtures, multiplier math, vol, bands, liquidation, Φ).
-- `scripts/calibrate-heartbeat.ts` run; calendar and `maxLiveAge` adjusted; findings logged.
+- `scripts/calibrate-heartbeat.ts` run; calendar adjusted; findings logged (`maxLiveAge` stays at the heartbeat default).
 - `VigiliaLedger.sol` + tests + deploy to Base Sepolia + verify. Needs Sepolia ETH in the deployer: ask Val if not funded.
 
 **Phase 2 — Friday 08:00–13:00: API**
