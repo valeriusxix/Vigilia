@@ -41,6 +41,8 @@ ATTESTER_ADDRESS=0x... node node_modules/@foundry-rs/forge/bin.mjs script script
   --rpc-url https://sepolia.base.org --account <your keystore> --broadcast
 ```
 
+putting the site on vercel: root directory `apps/web`, project name `vigilia` so the url is `vigilia.vercel.app`. if vercel gives it a random suffix anyway, add the clean `*.vercel.app` name under Project Settings > Domains.
+
 the agent demo (its wallet needs test USDC, and its address goes in `OWN_WALLETS` so it never counts as real usage):
 
 ```bash

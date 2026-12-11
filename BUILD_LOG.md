@@ -21,7 +21,7 @@ Built from AGENT.md. Everything is on Base Sepolia (N8). Nothing has been deploy
 4. Run the contract tests: `cd contracts && npm install && npm test`. The Solidity compiler download was blocked here, so they haven't run yet.
 5. Fund a Sepolia deployer with testnet ETH and deploy the ledger. Put the address in `LEDGER_ADDRESS` and `VITE_LEDGER_ADDRESS`.
 6. Fill in `.env`: `X402_PAY_TO`, `ANTHROPIC_API_KEY`, `ATTESTER_PRIVATE_KEY` (testnet ETH only), `OWN_WALLETS`, `DEMO_PRIVATE_KEY` (with test USDC from Circle's faucet).
-7. Pick hosting (Railway or similar for the API, Vercel for the site).
+7. Pick hosting (Railway or similar for the API, Vercel for the site). On Vercel, name the project plainly so the site lands on `vigilia.vercel.app` (or `vigilia-app` / `vigiliaapp` if that's taken). If Vercel still hands out a URL with a random suffix, add the clean `*.vercel.app` name under Project Settings > Domains. Set the root directory to `apps/web`.
 8. Decide on mainnet. Nothing moves there without your go-ahead.
 
 ### Notes and choices
