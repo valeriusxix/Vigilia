@@ -14,8 +14,8 @@
     "dev:api": "pnpm --filter @vigilia/api dev",
     "dev:web": "pnpm --filter @vigilia/web dev",
     "demo": "pnpm --filter @vigilia/agent-demo start",
-    "verify-feeds": "tsx scripts/verify-feeds.ts",
-    "calibrate": "tsx scripts/calibrate-heartbeat.ts"
+    "verify-feeds": "pnpm --filter @vigilia/scripts verify-feeds",
+    "calibrate": "pnpm --filter @vigilia/scripts calibrate"
   },
   "devDependencies": {
     "tsx": "^4.23.15",
