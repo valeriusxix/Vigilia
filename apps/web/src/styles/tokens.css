@@ -1,0 +1,53 @@
+/* Vigilia tokens (AGENT.md 7.2). Every colour and font in the app goes through these. */
+:root {
+  --ink: #07090f;
+  --night: #0e1424;
+  --night-2: #141b2f;
+  --brass: #b08d57;
+  --brass-dim: #6e5a3a;
+  --gold: #e8b04b;
+  --frost: #a9ccf2;
+  --ember: #e5574a;
+  --parchment: #e9e3d5;
+  --muted: #9a9486;
+  --grey: #6f6b63;
+
+  --surface: var(--night);
+  --surface-raised: var(--night-2);
+  --text: var(--parchment);
+  --text-muted: var(--muted);
+  --line: var(--brass-dim);
+  --focus: var(--brass);
+
+  --status-live: var(--gold);
+  --status-frozen: var(--frost);
+  --status-stale: var(--ember);
+  --status-paused: var(--grey);
+
+  --font-display: "Cormorant Garamond", "Iowan Old Style", Georgia, serif;
+  --font-ui: "Inter Variable", "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --space-5: 48px;
+  --space-6: 64px;
+
+  --radius: 8px;
+  --hairline: 1px solid var(--line);
+
+  --ease-out: cubic-bezier(0.215, 0.61, 0.355, 1); /* power3.out */
+  --dur-ui: 360ms;
+  --dur-sheet: 520ms;
+
+  --step--1: 0.8125rem;
+  --step-0: 0.9375rem;
+  --step-1: 1.125rem;
+  --step-2: 1.5rem;
+  --step-3: 2.25rem;
+  --step-4: clamp(2.5rem, 5vw, 4rem);
+
+  --max-width: 1200px;
+}

@@ -95,7 +95,7 @@ export function createApp(deps: AppDeps): express.Express {
       tagline: PRODUCT_MOTTO_EN,
       version: deps.version,
       network: deps.network,
-      ledger: deps.ledgerAddress ? { address: deps.ledgerAddress, chainId: 84532 } : null,
+      ledger: deps.ledgerAddress ? { address: deps.ledgerAddress, chainId: Number(deps.network.split(":")[1]) } : null,
       endpoints: [
         { method: "GET", path: "/v1/stocks", price: "free" },
         ...Object.values(ROUTES)
