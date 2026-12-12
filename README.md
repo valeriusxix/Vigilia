@@ -1,7 +1,21 @@
 # Vigilia
-tokenized stocks trade 24/7 on base,their price feeds doesn't. vigilia keeps watch on that gap: is the price live or frozen, how far could it move before the open, and what does that do to your position. agents pay a few cents a call over x402.
+tokenized stocks trade 24/7 on base, their price feeds don't. vigilia keeps watch on that gap: is the price live or frozen, how far could it move before the open, and what does that do to your position. agents pay a few cents a call over x402.
 
 *Dum mercatus dormit, vigilamus.* While the market sleeps, we keep watch.
+
+## live
+
+- site: https://vigiliaapp.vercel.app
+- API: https://vigilia-api.up.railway.app (`/llms.txt`, `/openapi.json`, `/v1/stats`)
+- ledger: `VigiliaLedger` on Base Sepolia at [`0xE3bb12f247054547F4EEe793C3Ce94DB7526135e`](https://sepolia.basescan.org/address/0xE3bb12f247054547F4EEe793C3Ce94DB7526135e)
+- payments: x402 in USDC on Base Sepolia, received at [`0x7c5fb4313104f0dff21ef93964c73d72b40bcf9d`](https://sepolia.basescan.org/address/0x7c5fb4313104f0dff21ef93964c73d72b40bcf9d)
+- every paid answer is hashed and written to the ledger; the site's Ledger page re-hashes it in your browser and checks it against base. `/v1/stats` splits our own test calls from outside ones, so our testing never counts as usage.
+
+## built this season (dec 10 to 12)
+
+everything in this repo was written during stocks maxxing, dec 10 to 12 2026: the API, the x402 paywall, the risk engine, the ledger contract, the site, the agent demo and the feed checks. the commit history shows it.
+
+what came before: the idea of a position-risk desk with plain-language advice comes from my earlier project LEAPS AI (crypto options). no LEAPS AI code is in here; the engine was rebuilt for tokenized stocks, around the risk that's new to them: the token trades all weekend while its price feed holds friday's close.
 
 ## what's in here
 
@@ -24,7 +38,7 @@ needs node 22.13+ and pnpm 10.
 pnpm install
 cp .env.example .env        # fill in what you have, everything else stays off
 pnpm verify-feeds --from-nav-feeds   # pulls the feed list from Base's API and checks each feed onchain
-pnpm calibrate --write               # sets how old a "live" price is allowed to be
+pnpm calibrate                       # prints how often each feed updates (every token uses the 25 h freshness default)
 pnpm dev:api                         # http://localhost:8402
 pnpm dev:web                         # http://localhost:5173
 ```
@@ -36,17 +50,19 @@ no `LEDGER_ADDRESS` / `ATTESTER_PRIVATE_KEY` → answers still work, they just a
 the ledger:
 
 ```bash
+pnpm new-wallet "attester"           # prints a fresh test wallet once, saves nothing
 cd contracts && npm install && npm test
-ATTESTER_ADDRESS=0x... node node_modules/@foundry-rs/forge/bin.mjs script script/Deploy.s.sol \
-  --rpc-url https://sepolia.base.org --account <your keystore> --broadcast
+ATTESTER_ADDRESS=0x... npm run deploy:sepolia   # asks for the deployer key in a hidden prompt
 ```
 
-putting the site on vercel: root directory `apps/web`, project name `vigilia` so the url is `vigilia.vercel.app`. if vercel gives it a random suffix anyway, add the clean `*.vercel.app` name under Project Settings > Domains.
+then set `LEDGER_ADDRESS` and `ATTESTER_PRIVATE_KEY` on the API, and `VITE_LEDGER_ADDRESS` on the site.
+
+putting the site on vercel: root directory `apps/web`, project name `vigilia`, with the clean name `vigiliaapp.vercel.app` added under Project Settings > Domains. set `VITE_API_URL` to the API's address.
 
 the agent demo (its wallet needs test USDC, and its address goes in `OWN_WALLETS` so it never counts as real usage):
 
 ```bash
-DEMO_PRIVATE_KEY=0x... pnpm demo
+DEMO_PRIVATE_KEY=0x... VIGILIA_API_URL=https://vigilia-api.up.railway.app DEMO_TOKENS=1 pnpm demo
 ```
 
 ## tests
