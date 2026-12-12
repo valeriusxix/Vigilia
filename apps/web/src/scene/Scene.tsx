@@ -10,7 +10,7 @@ import { TokenRing, tokenWorldPosition } from "./TokenRing";
 // On wide screens the home view slides left so the sphere sits to the right of the headline.
 const homeView = (wide: boolean) => {
   const x = wide ? -2.6 : 0;
-  return { pos: [x, wide ? 1.4 : 2.2, wide ? 11.5 : 15] as const, target: [x, wide ? 0 : -1.2, 0] as const };
+  return { pos: [x, wide ? 1.4 : 2.2, wide ? 11.5 : 15] as const, target: [x, 0, 0] as const };
 };
 const isWide = () => typeof window !== "undefined" && window.innerWidth >= 1024;
 

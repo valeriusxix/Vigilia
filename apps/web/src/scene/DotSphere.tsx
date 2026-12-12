@@ -1,3 +1,4 @@
+import { Billboard } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import { AdditiveBlending, BufferAttribute, BufferGeometry, type Group } from "three";
@@ -27,7 +28,7 @@ void main() {
   vec3 n = normalize(mat3(modelViewMatrix) * normalize(position));
   vFade = 0.25 + 0.75 * smoothstep(-0.6, 0.6, n.z);
   vColor = aColor * (0.85 + 0.15 * sin(uTime * 1.3 + aTwinkle * 6.2831));
-  gl_PointSize = aSize * uPixelRatio * (11.0 / -mv.z);
+  gl_PointSize = aSize * uPixelRatio * (20.0 / -mv.z);
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -118,10 +119,12 @@ export function DotSphere() {
   return (
     <group>
       {/* soft Base-blue glow behind the sphere */}
-      <mesh position={[0, 0, -0.5]} renderOrder={-1}>
-        <planeGeometry args={[9, 9]} />
-        <shaderMaterial vertexShader={glowVert} fragmentShader={glowFrag} uniforms={glowUniforms} transparent depthWrite={false} blending={AdditiveBlending} />
-      </mesh>
+      <Billboard>
+        <mesh position={[0, 0, -0.5]} renderOrder={-1} raycast={() => null}>
+          <planeGeometry args={[9, 9]} />
+          <shaderMaterial vertexShader={glowVert} fragmentShader={glowFrag} uniforms={glowUniforms} transparent depthWrite={false} blending={AdditiveBlending} />
+        </mesh>
+      </Billboard>
       <group ref={spin} rotation={[0.25, 0, 0.12]}>
         <points geometry={sphere} raycast={() => null}>
           <shaderMaterial vertexShader={dotVert} fragmentShader={dotFrag} uniforms={uniforms} transparent depthWrite={false} />
