@@ -83,7 +83,11 @@ async function call(name: string, method: "GET" | "POST", path: string, body?: u
   const res = await payFetch(`${API}${path}`, init);
   const json = (await res.json()) as Json;
   if (!res.ok) {
-    line("failed", `${res.status} ${json.error?.code ?? ""}: ${json.error?.message ?? ""} (no charge)`);
+    // A 402 after paying means the facilitator refused the payment; its reason rides in PAYMENT-REQUIRED.
+    const again = res.status === 402 ? res.headers.get("payment-required") : null;
+    const reason = again ? (decodePaymentRequiredHeader(again) as { error?: string }).error : undefined;
+    const detail = reason ?? `${json.error?.code ?? ""}: ${json.error?.message ?? ""}`;
+    line("failed", `${res.status} ${detail}${reason === "insufficient_funds" ? " (fund this payer with Base Sepolia USDC)" : ""} (no charge)`);
     return;
   }
   const settled = res.headers.get("payment-response");

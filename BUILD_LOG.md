@@ -53,3 +53,4 @@ Built from AGENT.md. Everything is on Base Sepolia (N8). Nothing has been deploy
 - Dec 11: added apps/web/vercel.json so deep links like /lab, /proof and /stock/:address load the app on Vercel instead of a 404.
 - Dec 11: /v1/advise can run through an Anthropic-compatible gateway (Orbio): ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN, sent as a bearer token. The server-side fallback beta is left out through a gateway. New test in apps/api/test/advisor.test.ts.
 - Dec 11: added `pnpm new-wallet` (prints a fresh Base Sepolia test wallet once, saves nothing) and `npm run deploy:sepolia` in contracts (forge prompts for the deployer key, never stored).
+- Dec 12: the agent demo now prints the facilitator's reason when a payment is refused (e.g. insufficient_funds).
