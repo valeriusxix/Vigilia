@@ -1,4 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [{ "source": "/((?!assets/).*)", "destination": "/index.html" }]
+  "rewrites": [
+    { "source": "/vapi/:path*", "destination": "https://vigilia-api.up.railway.app/:path*" },
+    { "source": "/((?!assets/|vapi/).*)", "destination": "/index.html" }
+  ]
 }
