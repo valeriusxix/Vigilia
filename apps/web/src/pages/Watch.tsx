@@ -45,7 +45,12 @@ export function Watch() {
       </div>
 
       <section className="watch-copy">
-        <h1>Tokenized stocks trade all weekend. Their price feeds don't.</h1>
+        <p className="eyebrow">
+          <span className="eyebrow-dot" aria-hidden="true" /> Live on Base Sepolia
+        </p>
+        <h1>
+          Tokenized stocks trade all weekend. <em className="accent">Their price feeds don't.</em>
+        </h1>
         <p>
           Vigilia watches the gap: whether each feed is live or frozen, how far the stock could move before the market reopens, and what that does to a
           position. Each answer costs a few cents and is written to a ledger on Base.

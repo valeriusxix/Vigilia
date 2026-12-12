@@ -90,7 +90,7 @@ button {
   padding: 0 var(--space-2);
   border: var(--hairline);
   border-color: var(--brass);
-  border-radius: var(--radius);
+  border-radius: 999px;
   background: transparent;
   color: var(--text);
   cursor: pointer;
@@ -101,7 +101,7 @@ button {
 }
 .btn:hover:not(:disabled) {
   background: var(--brass);
-  color: var(--ink);
+  color: var(--parchment);
 }
 .btn:disabled {
   opacity: 0.55;
@@ -109,7 +109,7 @@ button {
 }
 .btn-primary {
   background: var(--brass);
-  color: var(--ink);
+  color: var(--parchment);
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--gold);
