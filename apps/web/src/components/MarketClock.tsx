@@ -18,7 +18,7 @@ export function MarketClock() {
   if (!c.at) return <p className="clock">Feed schedule unavailable.</p>;
   const local = localLabel(c.at);
   return (
-    <p className="clock" aria-live="polite">
+    <p className="clock">
       {c.open ? (
         <>
           Stock feeds are <strong>open</strong>. They close in <span className="mono">{duration(c.at.getTime() - now.getTime())}</span>, at {etLabel(c.at)}

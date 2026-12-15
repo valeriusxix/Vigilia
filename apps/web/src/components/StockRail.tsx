@@ -1,12 +1,12 @@
 import { Link } from "react-router";
-import { ago, money } from "../lib/format";
+import { ago, money, utcAndLocal } from "../lib/format";
 import { useStore } from "../state/store";
 import { useNow } from "./MarketClock";
 import { StatusChip, statusOf } from "./StatusChip";
 import type { StockListItem } from "@vigilia/shared";
 
 function feedLine(s: StockListItem, now: Date): string {
-  if (!s.feed) return "No price feed configured yet";
+  if (!s.feed) return s.feedError ?? "No price feed configured yet";
   if (s.feed.status === "FROZEN") return `Frozen, last update ${ago(s.feed.updatedAt, now)}`;
   return `Updated ${ago(s.feed.updatedAt, now)}`;
 }
@@ -17,6 +17,7 @@ export function StockRail() {
   const error = useStore((s) => s.stocksError);
   const hovered = useStore((s) => s.hoveredToken);
   const hover = useStore((s) => s.hover);
+  const asOf = useStore((s) => s.stocksAsOf);
   const now = useNow();
 
   if (error && stocks.length === 0) {
@@ -36,6 +37,11 @@ export function StockRail() {
 
   return (
     <nav className="rail" aria-label="Tokenized stocks">
+      {error ? (
+        <p className="rail-stale" role="status">
+          Couldn't refresh ({error}). Showing the list from {asOf ? utcAndLocal(asOf) : "earlier"}; it retries every 30 seconds.
+        </p>
+      ) : null}
       <ul>
         {stocks.map((s) => (
           <li key={s.address}>

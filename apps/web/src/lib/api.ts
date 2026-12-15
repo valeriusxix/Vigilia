@@ -38,7 +38,8 @@ export type AttestationSummary = {
   createdAt: string;
   confirmedAt?: string;
 };
-export type AttestationDetail = AttestationSummary & { response: Record<string, unknown> };
+/** `ledgerWriter` says whether the server is writing to the ledger at all ("off": pending stays pending). */
+export type AttestationDetail = AttestationSummary & { response: Record<string, unknown>; ledgerWriter?: "on" | "off" };
 
 export const getAttestations = (limit = 20) => getJson<{ attestations: AttestationSummary[] }>(`/v1/attestations?limit=${limit}`);
 export const getAttestation = (id: string) => getJson<AttestationDetail>(`/v1/attestations/${id}`);

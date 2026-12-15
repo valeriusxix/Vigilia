@@ -20,10 +20,16 @@ export function Layout() {
           <NavLink to="/" className="wordmark" aria-label={`${PRODUCT_NAME}, home`}>
             {PRODUCT_NAME}
           </NavLink>
-          {/* The Latin shows first; the translation appears on hover or focus and is always in the accessible name. */}
-          <p className="motto" tabIndex={0} aria-label={`${PRODUCT_MOTTO_LATIN} ${PRODUCT_MOTTO_EN}`}>
-            <span className="motto-la" aria-hidden="true">{PRODUCT_MOTTO_LATIN}</span>
-            <span className="motto-en" aria-hidden="true">{PRODUCT_MOTTO_EN}</span>
+          {/* The Latin shows first, marked as Latin so screen readers pronounce it as such; the
+              translation appears on hover or focus, and screen readers always get it as text. */}
+          <p className="motto" tabIndex={0}>
+            <span className="motto-la" lang="la">
+              {PRODUCT_MOTTO_LATIN}
+            </span>
+            <span className="motto-en" aria-hidden="true">
+              {PRODUCT_MOTTO_EN}
+            </span>
+            <span className="visually-hidden"> ({PRODUCT_MOTTO_EN})</span>
           </p>
         </div>
         <nav className="nav" aria-label="Main">

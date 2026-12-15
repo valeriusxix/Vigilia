@@ -1,6 +1,6 @@
 import { Billboard } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { AdditiveBlending, BufferAttribute, BufferGeometry, type Group } from "three";
 import { useStore } from "../state/store";
 
@@ -108,10 +108,14 @@ export function DotSphere() {
   const reduced = useStore((s) => s.reducedMotion);
   const spin = useRef<Group>(null);
   const sphere = useMemo(() => sphereGeometry(tier === "high" ? 1500 : 900), [tier]);
-  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uPixelRatio: { value: Math.min(2, window.devicePixelRatio || 1) } }), []);
+  // A tier change builds a new sphere; free the old one's GPU buffers.
+  useEffect(() => () => sphere.dispose(), [sphere]);
+  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uPixelRatio: { value: 1 } }), []);
   const glowUniforms = useMemo(() => ({ uColor: { value: [0.0, 0.32, 1.0] } }), []);
 
-  useFrame(({ clock }, dt) => {
+  useFrame(({ clock, viewport }, dt) => {
+    // The canvas's own pixel ratio (it drops on the low tier), so dot sizes match what is drawn.
+    uniforms.uPixelRatio.value = viewport.dpr;
     uniforms.uTime.value = reduced ? 0 : clock.elapsedTime;
     if (spin.current && !reduced) spin.current.rotation.y += dt * 0.06;
   });

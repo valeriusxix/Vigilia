@@ -35,15 +35,29 @@ export async function currentChainId(): Promise<number | null> {
   return wallet ? wallet.getChainId() : null;
 }
 
+/** The EIP-1193 error code, wherever viem nested it. */
+function rpcCode(err: unknown): number | undefined {
+  for (let e = err as { code?: unknown; cause?: unknown } | undefined, depth = 0; e && depth < 5; e = e.cause as typeof e, depth++) {
+    if (typeof e.code === "number") return e.code;
+  }
+  return undefined;
+}
+
 export async function switchToTarget(): Promise<void> {
   if (!wallet) throw new Error("Connect a wallet first.");
   try {
     await wallet.switchChain({ id: chain.id });
-  } catch {
+  } catch (err) {
+    // Only "unknown chain" (4902) means the wallet needs the chain added. A refusal (4001)
+    // or anything else is passed on, not answered with a second prompt.
+    if (rpcCode(err) !== 4902) throw err;
     await wallet.addChain({ chain });
     await wallet.switchChain({ id: chain.id });
   }
 }
+
+/** True when the person said no in their wallet. */
+export const isUserRejection = (err: unknown) => rpcCode(err) === 4001 || /user (rejected|denied)/i.test(err instanceof Error ? err.message : String(err));
 
 export function onWalletEvents(cb: { accounts: (a: string[]) => void; chain: (id: number) => void }): () => void {
   const eth = window.ethereum as (EIP1193Provider & { removeListener?: (e: string, f: (...a: never[]) => void) => void }) | undefined;
@@ -77,6 +91,9 @@ export async function getTerms(path: string, method: "GET" | "POST", body?: unkn
     if (!header) throw new Error("The API asked for payment but sent no terms.");
     const a = decodePaymentRequiredHeader(header).accepts[0];
     if (!a) throw new Error("The API sent no payment option.");
+    if (a.network !== networkId) {
+      throw new Error(`The API asks for payment on ${a.network}, but this site pays on ${networkId}.`);
+    }
     return { amountAtomic: a.amount, amountUsd: Number(a.amount) / 1e6, payTo: a.payTo as `0x${string}`, asset: a.asset as `0x${string}`, network: a.network };
   }
   const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
@@ -88,26 +105,57 @@ export async function usdcBalance(address: `0x${string}`, asset: `0x${string}`):
   return publicClient.readContract({ address: asset, abi: erc20Abi, functionName: "balanceOf", args: [address] });
 }
 
+/** The API answered with an error status: x402 never settles those, so nothing was charged. */
 export class NoChargeError extends Error {}
+/**
+ * The payment was signed, then something broke before a clean answer came back. The API may
+ * have settled it, so the page must not promise that nothing was charged.
+ */
+export class MaybeChargedError extends Error {}
 
 /** Sign and pay. The x402 client signs an EIP-3009 authorization; the API settles only on success. */
-export async function payAndCall(path: string, method: "GET" | "POST", body: unknown, address: `0x${string}`): Promise<{ json: Record<string, unknown>; receipt: Receipt | null }> {
+export async function payAndCall(
+  path: string,
+  method: "GET" | "POST",
+  body: unknown,
+  address: `0x${string}`,
+  terms: Terms,
+): Promise<{ json: Record<string, unknown>; receipt: Receipt | null }> {
   if (!wallet) throw new Error("Connect a wallet first.");
   const w = wallet;
+  let signed = false;
   const signer = {
     address,
-    signTypedData: (m: { domain: Record<string, unknown>; types: Record<string, unknown>; primaryType: string; message: Record<string, unknown> }) =>
-      (w.signTypedData as unknown as (a: Record<string, unknown>) => Promise<`0x${string}`>)({ account: address, ...m }),
+    signTypedData: async (m: { domain: Record<string, unknown>; types: Record<string, unknown>; primaryType: string; message: Record<string, unknown> }) => {
+      const sig = await (w.signTypedData as unknown as (a: Record<string, unknown>) => Promise<`0x${string}`>)({ account: address, ...m });
+      signed = true;
+      return sig;
+    },
   };
   const pay = wrapFetchWithPayment(fetch, new x402Client().register(networkId as `${string}:${string}`, new ExactEvmScheme(signer)));
-  const res = await pay(`${API_URL}${path}`, initFor(method, body));
-  const json = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: { message?: string } };
-  if (!res.ok) throw new NoChargeError(json.error?.message ?? `The check failed (${res.status}).`);
+  let res: Response;
+  try {
+    res = await pay(`${API_URL}${path}`, initFor(method, body));
+  } catch (err) {
+    if (!signed) throw err;
+    throw new MaybeChargedError(
+      "The connection dropped after you signed. If the API settled the payment it shows in your wallet's USDC history; if not, nothing was charged.",
+    );
+  }
+  const json = (await res.json().catch(() => null)) as (Record<string, unknown> & { error?: { message?: string } }) | null;
+  if (!res.ok) throw new NoChargeError(json?.error?.message ?? `The check failed (${res.status}).`);
+  if (!json) throw new MaybeChargedError("The check was paid, but its answer could not be read. Its record is on the Ledger page once the batch is written.");
   const header = res.headers.get("payment-response");
   let receipt: Receipt | null = null;
   if (header) {
-    const s = decodePaymentResponseHeader(header) as { payer?: string; transaction?: string; network?: string; amount?: string };
-    receipt = { amountUsd: s.amount ? Number(s.amount) / 1e6 : 0, payer: s.payer ?? address, network: s.network ?? networkId, transaction: s.transaction ?? null };
+    try {
+      const s = decodePaymentResponseHeader(header) as { payer?: string; transaction?: string; network?: string; amount?: string };
+      // `amount` is optional in a settle response; the exact scheme settles the quoted amount.
+      const atomic = s.amount ?? terms.amountAtomic;
+      receipt = { amountUsd: Number(atomic) / 1e6, payer: s.payer ?? address, network: s.network ?? networkId, transaction: s.transaction ?? null };
+    } catch {
+      receipt = { amountUsd: terms.amountUsd, payer: address, network: terms.network, transaction: null };
+    }
   }
   return { json, receipt };
 }

@@ -24,6 +24,9 @@ export function Lab() {
   const [result, setResult] = useState<RiskResponse | AdviseResponse | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [touched, setTouched] = useState(false);
+  // Only one of the two pay buttons holds an open confirm or error panel at a time.
+  const [activeButton, setActiveButton] = useState<"risk" | "advise" | null>(null);
+  const [announce, setAnnounce] = useState("");
 
   const token = form.token || stocks[0]?.address || "";
   const body = useMemo(() => bodyOf({ ...form, token }), [form, token]);
@@ -42,8 +45,11 @@ export function Lab() {
   };
 
   const onResult = (json: Record<string, unknown>, r: Receipt | null) => {
-    setResult(json as unknown as RiskResponse | AdviseResponse);
+    const res = json as unknown as RiskResponse | AdviseResponse;
+    setResult(res);
     setReceipt(r);
+    // A short line for screen readers; the card itself is read when someone moves to it.
+    setAnnounce(`${"advisory" in res ? "Risk and advisory" : "Risk check"} for ${res.token.ticker} is ready below.`);
   };
 
   return (
@@ -65,6 +71,7 @@ export function Lab() {
               </option>
             ))}
           </select>
+          {show("token")}
         </div>
         <div className="field">
           <label htmlFor="amount">Tokens held</label>
@@ -97,13 +104,35 @@ export function Lab() {
         </fieldset>
 
         <div className="row">
-          <PayButton primary label="Run risk check · $0.03" path="/v1/risk" method="POST" body={body} disabled={!parsed.success} onResult={onResult} />
-          <PayButton label="Risk + advisory · $0.10" path="/v1/advise" method="POST" body={body} disabled={!parsed.success} onResult={onResult} />
+          <PayButton
+            primary
+            label="Run risk check · $0.03"
+            path="/v1/risk"
+            method="POST"
+            body={body}
+            disabled={!parsed.success}
+            active={activeButton === "risk"}
+            onActivate={() => setActiveButton("risk")}
+            onResult={onResult}
+          />
+          <PayButton
+            label="Risk + advisory · $0.10"
+            path="/v1/advise"
+            method="POST"
+            body={body}
+            disabled={!parsed.success}
+            active={activeButton === "advise"}
+            onActivate={() => setActiveButton("advise")}
+            onResult={onResult}
+          />
         </div>
       </form>
 
+      <p className="visually-hidden" role="status">
+        {announce}
+      </p>
       {result ? (
-        <section className="lab-result" aria-live="polite">
+        <section className="lab-result" aria-label="Result">
           <ResultCard r={result} />
           {receipt ? <ReceiptLine r={receipt} /> : null}
           {result.attestation ? <AttestationStrip requestId={result.requestId} /> : null}

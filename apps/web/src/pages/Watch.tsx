@@ -2,7 +2,10 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, Outlet, useNavigate } from "react-router";
 import { MarketClock } from "../components/MarketClock";
 import { StockRail } from "../components/StockRail";
+import { CHAIN } from "../lib/api";
 import { useStore } from "../state/store";
+
+const chainName = CHAIN === "base" ? "Base" : "Base Sepolia";
 
 const Scene = lazy(() => import("../scene/Scene"));
 
@@ -28,9 +31,13 @@ export function Watch() {
       return;
     }
     const start = () => setShowScene(true);
-    const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
-    if (idle) idle(start);
-    else setTimeout(start, 200);
+    const w = window as Window & { requestIdleCallback?: (cb: () => void) => number; cancelIdleCallback?: (id: number) => void };
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(start);
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const t = setTimeout(start, 200);
+    return () => clearTimeout(t);
   }, [setWebgl]);
 
   return (
@@ -46,7 +53,7 @@ export function Watch() {
 
       <section className="watch-copy">
         <p className="eyebrow">
-          <span className="eyebrow-dot" aria-hidden="true" /> Live on Base Sepolia
+          <span className="eyebrow-dot" aria-hidden="true" /> Live on {chainName}
         </p>
         <h1>
           Tokenized stocks trade all weekend. <em className="accent">Their price feeds don't.</em>

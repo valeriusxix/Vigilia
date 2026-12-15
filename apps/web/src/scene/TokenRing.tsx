@@ -63,7 +63,8 @@ export function TokenRing({ stocks, onSelect }: Props) {
   const selected = useStore((s) => s.selectedToken);
   const hover = useStore((s) => s.hover);
   const orbit = useMemo(() => orbitGeometry(260, RING_RADIUS), []);
-  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uPixelRatio: { value: Math.min(2, window.devicePixelRatio || 1) } }), []);
+  useEffect(() => () => orbit.dispose(), [orbit]);
+  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uPixelRatio: { value: 1 } }), []);
   const haloUniforms = useMemo(() => ({ uColor: { value: new Color("#0052FF") } }), []);
   const dummy = useMemo(() => new Object3D(), []);
   const m4 = useMemo(() => new Matrix4(), []);
@@ -76,8 +77,9 @@ export function TokenRing({ stocks, onSelect }: Props) {
     if (cores.current.instanceColor) cores.current.instanceColor.needsUpdate = true;
   }, [states]);
 
-  useFrame(({ clock, camera }, dt) => {
+  useFrame(({ clock, camera, viewport }, dt) => {
     const t = clock.elapsedTime;
+    uniforms.uPixelRatio.value = viewport.dpr;
     uniforms.uTime.value = reduced ? 0 : t;
     // The ring turns slowly; it holds still while a token is hovered or open.
     if (!reduced && !selected && !hovered) ringState.angle += dt * 0.08;

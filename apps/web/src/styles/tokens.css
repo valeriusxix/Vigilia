@@ -7,6 +7,7 @@
   --base-blue: #0052ff;
   --blue-bright: #3c7bff;
   --blue-pale: #b3cbff;
+  --blue-deep: #0040cc;
   --brass: var(--base-blue);
   --brass-dim: #23262e;
   --gold: var(--blue-bright);
@@ -26,7 +27,8 @@
   --status-live: var(--blue-bright);
   --status-frozen: var(--frost);
   --status-stale: var(--blue-pale);
-  --status-paused: var(--grey);
+  /* Paused and no-feed share the muted grey (6.2:1); --grey was 3.2:1 on the page background. */
+  --status-paused: var(--muted);
 
   --font-display: "Inter Variable", "Inter", system-ui, sans-serif;
   --font-accent: "Cormorant Garamond", "Iowan Old Style", Georgia, serif;

@@ -1,7 +1,10 @@
 import { ROUTES } from "@vigilia/shared/constants";
 import { useEffect, useState } from "react";
-import { API_URL, getRoot, getStats, type ApiRoot, type Stats } from "../lib/api";
+import { API_URL, CHAIN, getRoot, getStats, type ApiRoot, type Stats } from "../lib/api";
 import { money } from "../lib/format";
+
+const chainName = CHAIN === "base" ? "Base" : "Base Sepolia";
+const chainId = CHAIN === "base" ? "eip155:8453" : "eip155:84532";
 
 const endpoints = [
   { ...ROUTES.quote, what: "Feed status, price, implied share price and gap risk for one token. ?token=0x…" },
@@ -21,7 +24,7 @@ const res = await pay("${API_URL}/v1/risk", {
   headers: { "content-type": "application/json" },
   body: JSON.stringify({ token: "0x…", amountTokens: "10", debtUsd: "2500", liquidationLtv: "0.8" }),
 });
-console.log(await res.json()); // a failed check returns 5xx and is never charged`;
+console.log(await res.json()); // a failed check returns a 4xx or 5xx and is never charged`;
 
 const example402 = `POST /v1/risk HTTP/1.1
 content-type: application/json
@@ -36,9 +39,9 @@ PAYMENT-REQUIRED: <base64 JSON>
   "x402Version": 2,
   "accepts": [{
     "scheme": "exact",
-    "network": "eip155:84532",
+    "network": "${chainId}",
     "amount": "30000",
-    "asset": "<USDC on Base Sepolia>",
+    "asset": "<USDC on ${chainName}>",
     "payTo": "<Vigilia's address>",
     "maxTimeoutSeconds": 60
   }]
@@ -51,19 +54,22 @@ PAYMENT-REQUIRED: <base64 JSON>
 export function Agents() {
   const [root, setRoot] = useState<ApiRoot | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"yes" | "failed" | null>(null);
+  const [statsError, setStatsError] = useState(false);
 
   useEffect(() => {
     getRoot().then(setRoot).catch(() => {});
-    getStats().then(setStats).catch(() => {});
+    getStats()
+      .then(setStats)
+      .catch(() => setStatsError(true));
   }, []);
 
   return (
     <div className="page agents">
       <h1>For agents</h1>
       <p className="lede">
-        No keys and no sign-up. Call an endpoint, get a 402 with the price, pay it in USDC with x402, get the answer. If the check fails you get a 5xx
-        and nothing is settled.
+        No keys and no sign-up. Call an endpoint, get a 402 with the price, pay it in USDC with x402, get the answer. If the check fails you get a 4xx
+        or 5xx status and nothing is settled.
       </p>
 
       <section className="panel">
@@ -112,13 +118,19 @@ export function Agents() {
             type="button"
             className="btn btn-quiet"
             onClick={() => {
-              void navigator.clipboard.writeText(snippet).then(() => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1600);
-              });
+              // The clipboard can be refused (permissions, an insecure origin); say so instead of failing quietly.
+              const done = (r: "yes" | "failed") => {
+                setCopied(r);
+                setTimeout(() => setCopied(null), 2400);
+              };
+              if (!navigator.clipboard) return done("failed");
+              navigator.clipboard.writeText(snippet).then(
+                () => done("yes"),
+                () => done("failed"),
+              );
             }}
           >
-            {copied ? "Copied" : "Copy"}
+            {copied === "yes" ? "Copied" : copied === "failed" ? "Copy failed, select the text" : "Copy"}
           </button>
         </div>
         <pre className="code">{snippet}</pre>
@@ -158,6 +170,8 @@ export function Agents() {
             </dl>
             <p className="muted">Our own wallets are counted apart so the first number only counts real callers.</p>
           </>
+        ) : statsError ? (
+          <p className="muted">Usage numbers could not be loaded right now.</p>
         ) : (
           <p className="muted">Loading…</p>
         )}

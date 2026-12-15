@@ -10,9 +10,16 @@ import { money, utcAndLocal } from "../lib/format";
 import type { Receipt } from "../lib/wallet";
 import { useStore } from "../state/store";
 
-/** `/stock/:address`: free data first, then the paid quote (AGENT.md 7.4). */
+/**
+ * `/stock/:address`: free data first, then the paid quote (AGENT.md 7.4). Keyed by address, so
+ * moving to another stock starts clean: no quote, receipt or half-finished payment carries over.
+ */
 export function StockSheet() {
   const { address = "" } = useParams();
+  return <StockSheetFor key={address.toLowerCase()} address={address} />;
+}
+
+function StockSheetFor({ address }: { address: string }) {
   const navigate = useNavigate();
   const stocks = useStore((s) => s.stocks);
   const select = useStore((s) => s.select);
@@ -22,8 +29,6 @@ export function StockSheet() {
 
   useEffect(() => {
     select(stock?.address ?? null);
-    setQuote(null);
-    setReceipt(null);
     return () => select(null);
   }, [stock?.address, select]);
 

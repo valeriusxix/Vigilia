@@ -21,7 +21,7 @@ body {
 
 ::selection {
   background: var(--brass);
-  color: var(--ink);
+  color: var(--parchment); /* white on Base blue is 5.7:1; black on it was 3.6:1 */
 }
 
 h1,
@@ -111,9 +111,10 @@ button {
   background: var(--brass);
   color: var(--parchment);
 }
+/* Darker on hover: white text on the brighter blue fell to 3.8:1. */
 .btn-primary:hover:not(:disabled) {
-  background: var(--gold);
-  border-color: var(--gold);
+  background: var(--blue-deep);
+  border-color: var(--blue-deep);
 }
 .btn-quiet {
   border-color: transparent;
@@ -140,7 +141,8 @@ button {
   color: var(--text-muted);
 }
 .field input,
-.field select {
+.field select,
+.field textarea {
   min-height: 44px;
   padding: 0 12px;
   border: var(--hairline);
@@ -151,8 +153,14 @@ button {
   font-size: var(--step-0);
   caret-color: var(--gold);
 }
+.field textarea {
+  padding: 10px 12px;
+  font-size: var(--step--1);
+  resize: vertical;
+}
 .field input:focus-visible,
-.field select:focus-visible {
+.field select:focus-visible,
+.field textarea:focus-visible {
   border-color: var(--brass);
 }
 .field .hint {

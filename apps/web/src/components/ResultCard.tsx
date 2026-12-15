@@ -22,6 +22,11 @@ function Row({ k, v, mono = true }: { k: string; v: string; mono?: boolean }) {
 /** One card for all three paid answers. Every number is DOM text (N13). */
 export function ResultCard({ r }: { r: QuoteResponse | RiskResponse | AdviseResponse }) {
   const g = r.gapRisk;
+  // While the session is open the engine reads risk over the next hour; while it is closed, up to
+  // the reopen. An open session is the one with no reopen time (a paused feed never has one, so
+  // there the engine's own one-hour default tells them apart).
+  const moving = r.feed.status === "PAUSED" ? g.hoursToReopen === 1 : r.feed.nextExpectedLiveAt === null;
+  const horizon = moving ? "over the next hour" : "before the open";
   const pos = "position" in r ? r.position : null;
   const adv = "advisory" in r ? r.advisory : null;
 
@@ -33,8 +38,8 @@ export function ResultCard({ r }: { r: QuoteResponse | RiskResponse | AdviseResp
           <p>{adv.summary}</p>
           {adv.watchItems.length ? (
             <ul>
-              {adv.watchItems.map((w) => (
-                <li key={w}>{w}</li>
+              {adv.watchItems.map((w, i) => (
+                <li key={i}>{w}</li>
               ))}
             </ul>
           ) : null}
@@ -54,9 +59,9 @@ export function ResultCard({ r }: { r: QuoteResponse | RiskResponse | AdviseResp
         <Row k="Implied share price" v={money(r.sharePrice)} />
         <Row k="Multiplier" v={r.multiplier} />
         <Row k="Feed updated" v={utcAndLocal(r.feed.updatedAt)} mono={false} />
-        <Row k="Gap risk before the open" v={bandText[g.band] ?? g.band} mono={false} />
-        {g.move95Pct !== null ? <Row k="Move it could make (95%)" v={pct(g.move95Pct)} /> : null}
-        <Row k="Hours to reopen" v={g.hoursToReopen.toFixed(1)} />
+        <Row k={moving ? "Price risk over the next hour" : "Gap risk before the open"} v={bandText[g.band] ?? g.band} mono={false} />
+        {g.move95Pct !== null ? <Row k={`Move it could make ${horizon} (95%)`} v={pct(g.move95Pct)} /> : null}
+        {moving ? null : <Row k="Hours to reopen" v={g.hoursToReopen.toFixed(1)} />}
         {pos ? (
           <>
             <Row k="Position value" v={money(pos.valueUsd)} />
@@ -65,9 +70,9 @@ export function ResultCard({ r }: { r: QuoteResponse | RiskResponse | AdviseResp
             {pos.liquidationPrice !== undefined ? <Row k="Liquidation price" v={money(pos.liquidationPrice)} /> : null}
             {pos.distancePct !== undefined ? <Row k="Distance to liquidation" v={pct(pos.distancePct)} /> : null}
             {pos.breachProbability !== undefined && pos.breachProbability !== null ? (
-              <Row k="Chance of liquidation before the open" v={pct(pos.breachProbability * 100)} />
+              <Row k={`Chance of liquidation ${horizon}`} v={pct(pos.breachProbability * 100)} />
             ) : null}
-            {pos.carryToReopenUsd !== undefined ? <Row k="Interest until the open" v={money(pos.carryToReopenUsd)} /> : null}
+            {pos.carryToReopenUsd !== undefined ? <Row k={moving ? "Interest over the next hour" : "Interest until the open"} v={money(pos.carryToReopenUsd)} /> : null}
             {pos.drawdown95Usd !== undefined ? <Row k="Bad-case drawdown (95%)" v={money(pos.drawdown95Usd)} /> : null}
           </>
         ) : null}
@@ -88,8 +93,8 @@ export function ResultCard({ r }: { r: QuoteResponse | RiskResponse | AdviseResp
       ) : null}
       {r.warnings.length ? (
         <ul className="flags muted" aria-label="Warnings">
-          {r.warnings.map((w) => (
-            <li key={w}>{w}</li>
+          {r.warnings.map((w, i) => (
+            <li key={i}>{w}</li>
           ))}
         </ul>
       ) : null}

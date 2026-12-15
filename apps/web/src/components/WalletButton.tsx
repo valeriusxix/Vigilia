@@ -15,14 +15,21 @@ export function WalletButton() {
 
   useEffect(() => {
     if (!wallet.address) return;
+    // The wallet module loads asynchronously: if this effect is cleaned up first, the listeners
+    // must not be attached afterwards, or every address change would stack another pair.
+    let cancelled = false;
     let off = () => {};
     void import("../lib/wallet").then((w) => {
+      if (cancelled) return;
       off = w.onWalletEvents({
         accounts: (a) => setWallet({ address: (a[0] as `0x${string}` | undefined) ?? null }),
         chain: (id) => setWallet({ chainId: id }),
       });
     });
-    return () => off();
+    return () => {
+      cancelled = true;
+      off();
+    };
   }, [wallet.address, setWallet]);
 
   async function connect() {

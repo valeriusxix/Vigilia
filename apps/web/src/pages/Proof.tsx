@@ -42,11 +42,30 @@ export function Proof() {
   const [ledger, setLedger] = useState<`0x${string}` | null>(LEDGER_ADDRESS);
   const [check, setCheck] = useState<Check>({ k: "idle" });
   const [showJson, setShowJson] = useState(false);
+  const [pasted, setPasted] = useState("");
+  const [mine, setMine] = useState<{ requestId: string; hash: Hex } | null>(null);
+  const [pasteError, setPasteError] = useState<string | null>(null);
+
+  // The list refreshes every 30 s, so a pending answer turns confirmed without a reload.
+  useEffect(() => {
+    let stop = false;
+    const load = () =>
+      getAttestations(25)
+        .then((r) => {
+          if (stop) return;
+          setList(r.attestations);
+          setListError(null);
+        })
+        .catch((e: unknown) => !stop && setListError(e instanceof Error ? e.message : String(e)));
+    void load();
+    const id = setInterval(() => void load(), 30_000);
+    return () => {
+      stop = true;
+      clearInterval(id);
+    };
+  }, []);
 
   useEffect(() => {
-    getAttestations(25)
-      .then((r) => setList(r.attestations))
-      .catch((e: unknown) => setListError(e instanceof Error ? e.message : String(e)));
     if (!LEDGER_ADDRESS) {
       getRoot()
         .then((r) => setLedger((r.ledger?.address as `0x${string}` | undefined) ?? null))
@@ -84,12 +103,30 @@ export function Proof() {
     };
   }, [selected, ledger]);
 
+  /** Hash the answer the visitor actually received, so the check does not rest on the API's stored copy. */
+  function checkPasted() {
+    setPasteError(null);
+    try {
+      const body = JSON.parse(pasted) as unknown;
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("That is not a JSON object.");
+      const requestId = (body as { requestId?: unknown }).requestId;
+      if (typeof requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(requestId)) throw new Error("The JSON has no requestId, so there is nothing to look up.");
+      setMine({ requestId, hash: responseHash(body as Record<string, unknown>) });
+      setParams({ id: requestId });
+    } catch (e) {
+      setMine(null);
+      setPasteError(e instanceof SyntaxError ? "That is not valid JSON. Paste the whole response body." : e instanceof Error ? e.message : String(e));
+    }
+  }
+  const myHash = mine && mine.requestId === selected ? mine.hash : null;
+
   return (
     <div className="page proof">
       <h1>Ledger</h1>
       <p className="lede">
-        Every paid answer is hashed and the hash is written to a contract on Base. Pick one below: this page hashes the answer itself, reads the event
-        from the chain, and tells you whether they agree. Nothing here takes the API's word for it.
+        Every paid answer is hashed and the hash is written to a contract on Base. Pick one below: this page hashes the API's stored copy of the
+        answer in your browser, reads the event from the chain, and tells you whether they agree. To check the answer you were actually sent,
+        paste it in below; then the only thing taken from the API is where to look.
       </p>
 
       <div className="proof-grid">
@@ -126,10 +163,16 @@ export function Proof() {
           {check.k === "error" ? <p role="alert">The check couldn't run: {check.message}</p> : null}
           {check.k === "done" ? (
             <>
-              <Verdict c={check} />
+              <Verdict c={check} mine={myHash} />
               <dl className="kvs">
+                {myHash ? (
+                  <div className="kv">
+                    <dt>Hash of the answer you pasted</dt>
+                    <dd className="mono hash">{myHash}</dd>
+                  </div>
+                ) : null}
                 <div className="kv">
-                  <dt>Hash computed here</dt>
+                  <dt>Hash of the stored copy, computed here</dt>
                   <dd className="mono hash">{check.local}</dd>
                 </div>
                 <div className="kv">
@@ -164,12 +207,48 @@ export function Proof() {
           ) : null}
         </section>
       </div>
+
+      <section className="panel proof-paste" aria-labelledby="paste">
+        <h2 id="paste">Check an answer you received</h2>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            checkPasted();
+          }}
+        >
+          <div className="field">
+            <label htmlFor="pasted">Response JSON</label>
+            <textarea id="pasted" className="mono" rows={6} value={pasted} onChange={(e) => setPasted(e.target.value)} spellCheck={false} />
+            <span className="hint">The whole body of a paid response, as your client received it. It stays in this browser.</span>
+            {pasteError ? (
+              <span className="error" role="alert">
+                {pasteError}
+              </span>
+            ) : null}
+          </div>
+          <button type="submit" className="btn" disabled={!pasted.trim()}>
+            Hash it and compare
+          </button>
+        </form>
+      </section>
     </div>
   );
 }
 
-function Verdict({ c }: { c: Extract<Check, { k: "done" }> }) {
+function Verdict({ c, mine }: { c: Extract<Check, { k: "done" }>; mine: Hex | null }) {
   const sameAsApi = c.local === c.api;
+  if (mine) {
+    if (c.chain) {
+      const ok = mine === c.chain;
+      return <p className={`verdict ${ok ? "ok" : "bad"}`}>{ok ? "Your answer matches the ledger" : "Your answer does not match the ledger"}</p>;
+    }
+    const ok = mine === c.api;
+    return (
+      <p className={`verdict ${ok ? "wait" : "bad"}`}>
+        {ok ? "Your answer matches the API's record. Waiting on the ledger." : "Your answer does not match the API's record"}
+      </p>
+    );
+  }
   if (c.chain) {
     const ok = sameAsApi && c.chain === c.local;
     return <p className={`verdict ${ok ? "ok" : "bad"}`}>{ok ? "Hash matches the ledger" : "Mismatch"}</p>;
