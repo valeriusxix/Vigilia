@@ -2,13 +2,18 @@ import { z } from "zod";
 
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/);
 const optionalAddress = z.preprocess((v) => (v === "" ? undefined : v), address.optional());
+/** A receiving address: the zero address would burn every payment, so it is refused. */
+const payToAddress = z.preprocess(
+  (v) => (v === "" ? undefined : v),
+  address.refine((a) => !/^0x0{40}$/.test(a), "must not be the zero address (payments sent there are burned)").optional(),
+);
 const optionalString = z.preprocess((v) => (v === "" ? undefined : v), z.string().optional());
 
 const envSchema = z.object({
   NODE_ENV: z.string().default("development"),
   PORT: z.coerce.number().int().positive().default(8402),
   NETWORK_MODE: z.enum(["testnet", "mainnet"]).default("testnet"),
-  X402_PAY_TO: optionalAddress,
+  X402_PAY_TO: payToAddress,
   X402_FACILITATOR_URL: z.string().url().default("https://x402.org/facilitator"),
   CDP_API_KEY_ID: optionalString,
   CDP_API_KEY_SECRET: optionalString,
@@ -27,6 +32,13 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
   OWN_WALLETS: z.string().default(""),
   LOG_LEVEL: z.string().default("info"),
+  /**
+   * How many reverse proxies sit in front of the API (Express "trust proxy"). Rate limits key on
+   * the client IP, so this must match the deployment: 1 behind Railway's edge alone, 2 when the
+   * site reaches the API through Vercel's /vapi rewrite as well. Too high lets a direct caller
+   * spoof X-Forwarded-For; too low makes every visitor behind a proxy share one limit.
+   */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
 });
 
 export type Env = z.infer<typeof envSchema> & { ownWallets: Set<string> };

@@ -29,6 +29,8 @@ export interface AppDeps {
   ownWallets: Set<string>;
   corsOrigins: string[];
   version: string;
+  /** Reverse proxies in front of the API (Express "trust proxy"); see TRUST_PROXY_HOPS. */
+  trustProxyHops?: number;
   now?: () => Date;
 }
 
@@ -70,7 +72,7 @@ export function createApp(deps: AppDeps): express.Express {
   const now = deps.now ?? (() => new Date());
   const app = express();
   app.disable("x-powered-by");
-  app.set("trust proxy", 1);
+  app.set("trust proxy", deps.trustProxyHops ?? 1);
 
   app.use((req, res, next) => {
     (res.locals as Locals).requestId = randomUUID();
@@ -86,10 +88,11 @@ export function createApp(deps: AppDeps): express.Express {
   );
   app.use(express.json({ limit: "10kb" }));
 
-  const freeLimit = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: "draft-8", legacyHeaders: false });
+  // One counter per route: a crawler reading /llms.txt must not use up a visitor's /v1/stocks budget.
+  const freeLimit = () => rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: "draft-8", legacyHeaders: false });
 
   // ---------- free ----------
-  app.get("/", freeLimit, (_req, res) => {
+  app.get("/", freeLimit(), (_req, res) => {
     res.json({
       name: PRODUCT_NAME,
       tagline: PRODUCT_MOTTO_EN,
@@ -98,9 +101,8 @@ export function createApp(deps: AppDeps): express.Express {
       ledger: deps.ledgerAddress ? { address: deps.ledgerAddress, chainId: Number(deps.network.split(":")[1]) } : null,
       endpoints: [
         { method: "GET", path: "/v1/stocks", price: "free" },
-        ...Object.values(ROUTES)
-          .filter((r) => r.path !== "/v1/portfolio")
-          .map((r) => ({ method: r.method, path: r.path, price: r.price })),
+        ...Object.values(ROUTES).map((r) => ({ method: r.method, path: r.path, price: r.price })),
+        { method: "GET", path: "/v1/attestations", price: "free" },
         { method: "GET", path: "/v1/attestations/:requestId", price: "free" },
         { method: "GET", path: "/v1/stats", price: "free" },
         { method: "GET", path: "/openapi.json", price: "free" },
@@ -110,15 +112,15 @@ export function createApp(deps: AppDeps): express.Express {
     });
   });
 
-  app.get("/health", freeLimit, async (_req, res) => {
+  app.get("/health", freeLimit(), async (_req, res) => {
     const [feeds, balance] = await Promise.all([deps.market.health(), deps.attester.balanceEth()]);
     res.json({ ok: feeds.feedsReachable, feedsReachable: feeds.feedsReachable, ledgerReachable: balance !== null, attesterBalanceEth: balance });
   });
 
-  app.get("/openapi.json", freeLimit, (_req, res) => res.json(openApiDocument(deps.version)));
-  app.get("/llms.txt", freeLimit, (_req, res) => res.type("text/plain").send(llmsTxt()));
+  app.get("/openapi.json", freeLimit(), (_req, res) => res.json(openApiDocument(deps.version)));
+  app.get("/llms.txt", freeLimit(), (_req, res) => res.type("text/plain").send(llmsTxt()));
 
-  app.get("/v1/stocks", freeLimit, async (_req, res, next) => {
+  app.get("/v1/stocks", freeLimit(), async (_req, res, next) => {
     try {
       const tokens = await deps.market.listTokens();
       const t = now();
@@ -126,7 +128,12 @@ export function createApp(deps: AppDeps): express.Express {
         tokens.map((tok) =>
           deps.market.latest(tok.address).then(
             (s) => stockItem(s, deps.calendar, t),
-            () => stockItemWithoutFeed(tok),
+            (err: unknown) => {
+              // No feed is a fact about the token; anything else is a read that failed just now.
+              if (err instanceof NoFeedError) return stockItemWithoutFeed(tok);
+              deps.log.warn({ token: tok.address, err: err instanceof Error ? err.message : String(err) }, "feed read failed");
+              return { ...stockItemWithoutFeed(tok), feedError: "The price feed could not be read right now." };
+            },
           ),
         ),
       );
@@ -136,9 +143,9 @@ export function createApp(deps: AppDeps): express.Express {
     }
   });
 
-  app.get("/v1/stats", freeLimit, (_req, res) => res.json(stats(deps.db)));
+  app.get("/v1/stats", freeLimit(), (_req, res) => res.json(stats(deps.db)));
 
-  app.get("/v1/attestations", freeLimit, (req, res, next) => {
+  app.get("/v1/attestations", freeLimit(), (req, res, next) => {
     try {
       const { limit } = parse(z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) }).strict(), req.query);
       res.json({ attestations: recentAttestations(deps.db, limit) });
@@ -147,12 +154,13 @@ export function createApp(deps: AppDeps): express.Express {
     }
   });
 
-  app.get("/v1/attestations/:requestId", freeLimit, (req, res, next) => {
+  app.get("/v1/attestations/:requestId", freeLimit(), (req, res, next) => {
     const id = req.params.requestId;
     if (!/^[0-9a-f-]{36}$/i.test(id)) return next(new HttpError(400, "INVALID_INPUT", "requestId must be a UUID"));
     const a = getAttestation(deps.db, id);
     if (!a) return next(new HttpError(404, "NOT_FOUND", "No attestation with that requestId"));
-    res.json(a);
+    // Say whether anything is writing to the ledger, so "pending" is not read as "on its way".
+    res.json({ ...a, ledgerWriter: deps.attester.enabled ? "on" : "off" });
   });
 
   // ---------- paid ----------
@@ -168,6 +176,9 @@ export function createApp(deps: AppDeps): express.Express {
   app.post([ROUTES.risk.path, ROUTES.advise.path], (req, _res, next) => {
     try {
       parse(positionInputSchema, req.body);
+      // Without an advisor the call can only fail: say so before asking for a payment.
+      if (req.path === ROUTES.advise.path && !deps.advisor)
+        throw new HttpError(503, "ADVISORY_UNAVAILABLE", "The advisory is switched off on this server. You were not charged.");
       next();
     } catch (err) {
       next(err);
@@ -180,19 +191,23 @@ export function createApp(deps: AppDeps): express.Express {
     res.on("finish", () => {
       if (res.statusCode >= 400) return;
       try {
-        const s = readSettlement(res);
-        recordCall(deps.db, {
-          requestId: rid(res),
-          route,
-          token,
-          payer: s?.payer ?? null,
-          amountUsd: ROUTES[route].priceUsd,
-          amountAtomic: s?.amount ?? null,
-          network: s?.network ?? deps.network,
-          settlement: s?.transaction ?? null,
-          isOwn: s?.payer ? deps.ownWallets.has(s.payer) : false,
-          createdAt: Date.now(),
-        });
+        // Free mode (no x402) takes no money, so there is no call to count as revenue (N12).
+        if (deps.payment) {
+          const s = readSettlement(res);
+          if (!s) deps.log.warn({ requestId: rid(res), route }, "paid route answered but the settlement header could not be read; call kept out of /v1/stats");
+          recordCall(deps.db, {
+            requestId: rid(res),
+            route,
+            token,
+            payer: s?.payer ?? null,
+            amountUsd: ROUTES[route].priceUsd,
+            amountAtomic: s?.amount ?? null,
+            network: s?.network ?? deps.network,
+            settlement: s?.transaction ?? null,
+            isOwn: s?.payer ? deps.ownWallets.has(s.payer) : false,
+            createdAt: Date.now(),
+          });
+        }
         enqueue(deps.db, { requestId: rid(res), route, body: body as never }, hash);
         deps.attester.nudge();
       } catch (err) {
@@ -237,7 +252,12 @@ export function createApp(deps: AppDeps): express.Express {
       const t = now();
       const snap = await deps.market.snapshot(pos.token, Math.floor(t.getTime() / 1000));
       const risk = buildRisk(rid(res), snap, pos, deps.calendar, t);
-      const advisory = await deps.advisor.advise(risk);
+      const advisory = await deps.advisor.advise(risk).catch((err: unknown) => {
+        if (err instanceof AdvisoryError) throw err;
+        // An API error from Claude (rate limit, overload, network) is the advisor's failure, not the feed's.
+        deps.log.warn({ err: err instanceof Error ? err.message : String(err), requestId: rid(res) }, "advisor call failed");
+        throw new AdvisoryError("advisor call failed");
+      });
       const { flags, warnings, disclaimer, ...head } = risk;
       respondPaid(res, "advise", pos.token, { ...head, flags, advisory, warnings, disclaimer });
     } catch (err) {

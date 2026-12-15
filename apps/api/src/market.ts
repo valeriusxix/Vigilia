@@ -53,6 +53,9 @@ export class LiveMarket implements MarketData {
   private feedMapLoadedAt = 0;
   private latestCache = new Map<string, Cached<Omit<MarketSnapshot, "rounds">>>();
   private roundsCache = new Map<string, Cached<Round[]>>();
+  /** Reads in progress, so concurrent requests for one token share a single read. */
+  private latestInFlight = new Map<string, Promise<Omit<MarketSnapshot, "rounds">>>();
+  private roundsInFlight = new Map<string, Promise<Round[]>>();
 
   constructor(
     private readonly opts: {
@@ -108,7 +111,14 @@ export class LiveMarket implements MarketData {
   async latest(address: `0x${string}`): Promise<Omit<MarketSnapshot, "rounds">> {
     const hit = this.latestCache.get(address);
     if (hit && Date.now() - hit.at < 15_000) return hit.value;
+    const pending = this.latestInFlight.get(address);
+    if (pending) return pending;
+    const read = this.readLatestFor(address).finally(() => this.latestInFlight.delete(address));
+    this.latestInFlight.set(address, read);
+    return read;
+  }
 
+  private async readLatestFor(address: `0x${string}`): Promise<Omit<MarketSnapshot, "rounds">> {
     const [t, feeds] = await Promise.all([this.baseToken(address), this.feeds()]);
     const feed = feeds.get(address);
     if (!feed) throw new NoFeedError(`no verified Chainlink feed for ${t.ticker || address}`);
@@ -120,7 +130,7 @@ export class LiveMarket implements MarketData {
         this.opts.log.warn({ token: t.ticker, err: String(err) }, "B20 multiplier read failed; using the Base API value");
         return null;
       }),
-      this.opts.feeds.sequencerUptimeFeed ? readSequencerDown(this.client, this.opts.feeds.sequencerUptimeFeed) : Promise.resolve(false),
+      this.opts.feeds.sequencerUptimeFeed ? readSequencerDown(this.client, this.opts.feeds.sequencerUptimeFeed, nowSec) : Promise.resolve(false),
     ]);
     const multiplierWad = mult?.multiplierWad ?? t.multiplierWad;
     if (multiplierWad === null || multiplierWad <= 0n) throw new Error(`no multiplier for ${t.ticker}`);
@@ -145,19 +155,24 @@ export class LiveMarket implements MarketData {
 
   async snapshot(address: `0x${string}`, nowSec: number): Promise<MarketSnapshot> {
     const latest = await this.latest(address);
-    let rounds = this.roundsCache.get(address);
-    if (!rounds || Date.now() - rounds.at > 10 * 60_000) {
-      const feed = latest.token.feed!;
-      const history = await walkBack(
-        this.client,
-        feed,
-        { roundId: latest.roundId, answer: latest.answer, updatedAt: latest.updatedAt },
-        { ...this.opts.vol, nowSec },
-      );
-      rounds = { at: Date.now(), value: history };
-      this.roundsCache.set(address, rounds);
+    const head: Round = { roundId: latest.roundId, answer: latest.answer, updatedAt: latest.updatedAt };
+    const cached = this.roundsCache.get(address);
+    let history: Round[];
+    if (cached && Date.now() - cached.at <= 10 * 60_000) {
+      history = cached.value;
+    } else {
+      let walk = this.roundsInFlight.get(address);
+      if (!walk) {
+        walk = walkBack(this.client, latest.token.feed!, head, { ...this.opts.vol, nowSec }).finally(() => this.roundsInFlight.delete(address));
+        this.roundsInFlight.set(address, walk);
+      }
+      history = await walk;
+      this.roundsCache.set(address, { at: Date.now(), value: history });
     }
-    return { ...latest, rounds: rounds.value };
+    // History is cached for 10 minutes; the latest round may be newer than the cached walk.
+    const last = history[history.length - 1];
+    const rounds = last && last.updatedAt >= head.updatedAt ? history : [...history, head];
+    return { ...latest, rounds };
   }
 
   async health(): Promise<{ feedsReachable: boolean }> {

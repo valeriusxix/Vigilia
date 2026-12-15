@@ -50,3 +50,13 @@ export function loadFeeds(): FeedsFile {
     feeds: raw.feeds.map((f) => ({ ...f, token: f.token.toLowerCase() as `0x${string}`, feed: f.feed.toLowerCase() as `0x${string}` })),
   };
 }
+
+/**
+ * The last day the holiday list can vouch for: Dec 31 of the latest year it names. Past that,
+ * every exchange holiday would be read as a trading day, so a weekday holiday would show STALE.
+ */
+export function calendarCoversThrough(cal: Pick<MarketCalendarFile, "holidays">): Date | null {
+  const years = cal.holidays.map((d) => Number(d.slice(0, 4))).filter((y) => Number.isFinite(y));
+  if (years.length === 0) return null;
+  return new Date(Date.UTC(Math.max(...years), 11, 31, 23, 59, 59));
+}

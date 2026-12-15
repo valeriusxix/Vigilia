@@ -1,7 +1,8 @@
 // x402 wiring (AGENT.md 9.2), checked against @x402/* 2.34.0 source:
 // the response is buffered, settlement runs after the handler, and a handler that throws
 // or ends with status >= 400 cancels settlement (N9).
-import { HTTPFacilitatorClient, type FacilitatorClient } from "@x402/core/server";
+import { createFacilitatorConfig } from "@coinbase/x402";
+import { HTTPFacilitatorClient, type FacilitatorClient, type FacilitatorConfig } from "@x402/core/server";
 import { decodePaymentResponseHeader } from "@x402/core/http";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { paymentMiddleware, x402ResourceServer } from "@x402/express";
@@ -10,13 +11,32 @@ import type { RequestHandler, Response } from "express";
 
 export type Network = "eip155:8453" | "eip155:84532";
 
+/**
+ * Which facilitator settles payments. Testnet uses the public x402.org facilitator (no auth).
+ * Mainnet uses Coinbase's CDP facilitator, which signs every request with the CDP API key
+ * (AGENT.md 9.2); without the key it answers 401 and nothing could ever settle.
+ */
+export function facilitatorConfig(opts: {
+  network: Network;
+  url: string;
+  cdp?: { apiKeyId?: string; apiKeySecret?: string };
+}): FacilitatorConfig {
+  if (opts.network === "eip155:8453") {
+    if (!opts.cdp?.apiKeyId || !opts.cdp.apiKeySecret) throw new Error("mainnet payments need CDP_API_KEY_ID and CDP_API_KEY_SECRET");
+    return createFacilitatorConfig(opts.cdp.apiKeyId, opts.cdp.apiKeySecret);
+  }
+  return { url: opts.url };
+}
+
 export function buildPaymentMiddleware(opts: {
   network: Network;
   payTo: `0x${string}`;
-  facilitator: FacilitatorClient | string;
+  facilitator: FacilitatorClient | FacilitatorConfig | string;
   syncOnStart?: boolean;
 }): RequestHandler {
-  const facilitator = typeof opts.facilitator === "string" ? new HTTPFacilitatorClient({ url: opts.facilitator }) : opts.facilitator;
+  const f = opts.facilitator;
+  const facilitator: FacilitatorClient =
+    typeof f === "string" ? new HTTPFacilitatorClient({ url: f }) : "verify" in f ? f : new HTTPFacilitatorClient(f);
   const server = new x402ResourceServer(facilitator).register(opts.network, new ExactEvmScheme());
   const paid = (price: string, description: string) => ({
     accepts: [{ scheme: "exact", price, network: opts.network, payTo: opts.payTo }],

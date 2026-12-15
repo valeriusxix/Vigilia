@@ -2,9 +2,18 @@
 // a 5xx and x402 does not settle (N9).
 import Anthropic from "@anthropic-ai/sdk";
 import type { Advisory, RiskResponse } from "@vigilia/shared";
+import { z } from "zod";
 import { ADVISE_SYSTEM_PROMPT, ADVISORY_JSON_SCHEMA } from "./prompt";
 
 export class AdvisoryError extends Error {}
+
+/** What the model must return. A gateway may not enforce the JSON schema, so the server checks it again. */
+const modelOutputSchema = z.object({
+  headline: z.string().min(1),
+  summary: z.string().min(1),
+  watchItems: z.array(z.string()),
+  whatWouldChangeThis: z.string().min(1),
+});
 
 export interface Advisor {
   advise(risk: RiskResponse): Promise<Advisory>;
@@ -70,16 +79,19 @@ export class ClaudeAdvisor implements Advisor {
 
     const text = response.content.find((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")?.text;
     if (!text) throw new AdvisoryError("Claude returned no text");
-    let parsed: { headline: string; summary: string; watchItems: string[]; whatWouldChangeThis: string };
+    let json: unknown;
     try {
-      parsed = JSON.parse(text);
+      json = JSON.parse(text);
     } catch {
       throw new AdvisoryError("Claude returned invalid JSON");
     }
+    const checked = modelOutputSchema.safeParse(json);
+    if (!checked.success) throw new AdvisoryError(`Claude's reply did not match the advisory schema: ${checked.error.issues[0]?.message ?? "invalid"}`);
+    const parsed = checked.data;
     return {
       headline: clamp(parsed.headline, 90),
       summary: clamp(parsed.summary, 400),
-      watchItems: (parsed.watchItems ?? []).slice(0, 3).map((w) => clamp(w, 120)),
+      watchItems: parsed.watchItems.slice(0, 3).map((w) => clamp(w, 120)),
       whatWouldChangeThis: clamp(parsed.whatWouldChangeThis, 200),
       model: response.model,
     };

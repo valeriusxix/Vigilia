@@ -96,8 +96,16 @@ export async function readMultiplier(client: PublicClient, token: `0x${string}`,
   return { multiplierWad: current, changeScheduled: pending && next !== current };
 }
 
-/** Chainlink L2 sequencer uptime feed: answer 0 = up, 1 = down. */
-export async function readSequencerDown(client: PublicClient, feed: `0x${string}`): Promise<boolean> {
-  const [, answer] = await client.readContract({ address: feed, abi: aggregatorV3Abi, functionName: "latestRoundData" });
-  return answer === 1n;
+/** How long after the sequencer comes back up prices are still treated as stale (Chainlink's recommendation). */
+export const SEQUENCER_GRACE_SECONDS = 3600;
+
+/**
+ * Chainlink L2 sequencer uptime feed: answer 0 = up, 1 = down; startedAt = when that status began.
+ * Counts as down while the sequencer is down and for a grace period after it comes back, since
+ * feeds may not have caught up yet. A round with startedAt 0 is not initialised and counts as down.
+ */
+export async function readSequencerDown(client: PublicClient, feed: `0x${string}`, nowSec: number, graceSeconds = SEQUENCER_GRACE_SECONDS): Promise<boolean> {
+  const [, answer, startedAt] = await client.readContract({ address: feed, abi: aggregatorV3Abi, functionName: "latestRoundData" });
+  if (answer === 1n || startedAt === 0n) return true;
+  return nowSec - Number(startedAt) < graceSeconds;
 }

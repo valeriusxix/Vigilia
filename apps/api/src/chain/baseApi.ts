@@ -68,8 +68,12 @@ export function parseMultiplier(v: unknown): bigint | null {
 /** Paused if any oracle- or price-related feature is paused (AGENT.md 6.3). */
 export const isPricePaused = (features: string[]) => features.some((f) => /^all$|oracle|price|nav/i.test(f));
 
+/** How long a stale token list may stand in for a fresh one while Base's API is down. */
+const MAX_STALE_MS = 24 * 60 * 60_000;
+
 export class BaseStocksApi {
   private listCache: { at: number; tokens: BaseToken[] } | null = null;
+  private listInFlight: Promise<BaseToken[]> | null = null;
 
   constructor(
     private readonly baseUrl: string,
@@ -111,8 +115,34 @@ export class BaseStocksApi {
     return out;
   }
 
+  /**
+   * The token list, cached for `ttlMs`. Concurrent callers share one request. If Base's API
+   * fails, the last good list keeps serving (up to a day old) so a short outage there doesn't
+   * take every paid route down with it.
+   */
   async list(): Promise<BaseToken[]> {
     if (this.listCache && Date.now() - this.listCache.at < this.ttlMs) return this.listCache.tokens;
+    if (this.listInFlight) return this.listInFlight;
+    this.listInFlight = this.fetchList()
+      .then((tokens) => {
+        this.listCache = { at: Date.now(), tokens };
+        return tokens;
+      })
+      .catch((err: unknown) => {
+        const cache = this.listCache;
+        if (cache && Date.now() - cache.at < MAX_STALE_MS) {
+          this.log.warn({ err: String(err), ageSeconds: Math.round((Date.now() - cache.at) / 1000) }, "Base token list refresh failed; serving the last good list");
+          return cache.tokens;
+        }
+        throw err;
+      })
+      .finally(() => {
+        this.listInFlight = null;
+      });
+    return this.listInFlight;
+  }
+
+  private async fetchList(): Promise<BaseToken[]> {
     const rows = await this.getAll("", (r) => {
       const a = r.contract_address ?? r.address;
       return isAddress(a) ? a.toLowerCase() : null;
@@ -123,18 +153,18 @@ export class BaseStocksApi {
       if (!isAddress(address)) continue;
       const paused = Array.isArray(r.paused_features) ? r.paused_features.filter((x): x is string => typeof x === "string") : [];
       const symbol = String(r.symbol ?? r.ticker ?? "");
+      const decimals = Number(r.decimals ?? 18);
       tokens.push({
         address: address.toLowerCase() as `0x${string}`,
         ticker: underlyingTicker(symbol),
         symbol,
         name: String(r.name ?? ""),
-        decimals: Number(r.decimals ?? 18),
+        decimals: Number.isInteger(decimals) && decimals >= 0 ? decimals : 18,
         multiplierWad: parseMultiplier(r.multiplier),
         pausedFeatures: paused,
       });
     }
     if (tokens.length === 0) throw new Error("Base tokenized stocks API returned no tokens");
-    this.listCache = { at: Date.now(), tokens };
     return tokens;
   }
 

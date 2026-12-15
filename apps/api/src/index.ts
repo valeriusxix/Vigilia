@@ -7,11 +7,11 @@ import { VERSION } from "@vigilia/shared";
 import { ClaudeAdvisor } from "./advise/claude";
 import { createApp } from "./app";
 import { Attester } from "./attester";
-import { loadCalendar, loadFeeds } from "./config";
+import { calendarCoversThrough, loadCalendar, loadFeeds } from "./config";
 import { openDb } from "./db";
 import { loadEnv, networkFor } from "./env";
 import { LiveMarket } from "./market";
-import { buildPaymentMiddleware } from "./x402";
+import { buildPaymentMiddleware, facilitatorConfig } from "./x402";
 
 const env = loadEnv();
 
@@ -25,6 +25,21 @@ const log = pino({
 });
 
 const calendar = loadCalendar();
+
+/** Warn ahead of time when the holiday list is about to run out, so it gets extended before it matters. */
+const CALENDAR_WARN_DAYS = 60;
+function checkCalendarCoverage() {
+  const through = calendarCoversThrough(calendar);
+  const daysLeft = through ? Math.floor((through.getTime() - Date.now()) / 86_400_000) : -1;
+  if (daysLeft < CALENDAR_WARN_DAYS) {
+    log.warn(
+      { coversThrough: through?.toISOString().slice(0, 10) ?? null, daysLeft },
+      "config/market-calendar.json holidays run out soon: add the next year's NYSE holidays or holidays will read as trading days",
+    );
+  }
+}
+checkCalendarCoverage();
+setInterval(checkCalendarCoverage, 86_400_000).unref();
 const feeds = loadFeeds();
 mkdirSync(dirname(env.DATABASE_PATH), { recursive: true });
 const db = openDb(env.DATABASE_PATH);
@@ -59,7 +74,15 @@ else if (env.ANTHROPIC_BASE_URL) log.info({ host: new URL(env.ANTHROPIC_BASE_URL
 
 const network = networkFor(env);
 const payment = env.X402_PAY_TO
-  ? buildPaymentMiddleware({ network, payTo: env.X402_PAY_TO as `0x${string}`, facilitator: env.X402_FACILITATOR_URL })
+  ? buildPaymentMiddleware({
+      network,
+      payTo: env.X402_PAY_TO as `0x${string}`,
+      facilitator: facilitatorConfig({
+        network,
+        url: env.X402_FACILITATOR_URL,
+        cdp: { apiKeyId: env.CDP_API_KEY_ID, apiKeySecret: env.CDP_API_KEY_SECRET },
+      }),
+    })
   : null;
 if (!payment) log.warn("x402 disabled: X402_PAY_TO not set; paid routes answer for free (dev only)");
 if (!payment && env.NODE_ENV === "production") throw new Error("X402_PAY_TO is required in production");
@@ -77,16 +100,28 @@ const app = createApp({
   ownWallets: env.ownWallets,
   corsOrigins: env.CORS_ORIGIN.split(",").map((s) => s.trim()),
   version: VERSION,
+  trustProxyHops: env.TRUST_PROXY_HOPS,
 });
 
 const server = app.listen(env.PORT, () => log.info({ port: env.PORT, network }, "vigilia api up"));
 
+let shuttingDown = false;
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    log.info({ sig }, "shutting down");
     attester.stop();
+    // Keep-alive sockets would hold server.close() open forever: drop the idle ones now and,
+    // if a request is still running after 10 s, the rest.
     server.close(() => {
       db.close();
       process.exit(0);
     });
+    server.closeIdleConnections();
+    setTimeout(() => {
+      log.warn("forcing shutdown: requests still open after 10 s");
+      server.closeAllConnections();
+    }, 10_000).unref();
   });
 }

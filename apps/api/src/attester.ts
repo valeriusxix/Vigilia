@@ -12,6 +12,12 @@ export const LEDGER_CHAIN_ID = baseSepolia.id;
 const MAX_BATCH = 20;
 const FLUSH_MS = 15_000;
 const MAX_ATTEMPTS = 8;
+/** A row that used up its attempts is not abandoned: it is tried again this often. */
+const FAILED_RETRY_MS = 3_600_000;
+/** Base Sepolia makes a block every 2 s; used to find where to start a log search. */
+const BLOCK_SECONDS = 2;
+const LOG_CHUNK = 2_000n;
+const LOG_MAX_CHUNKS = 30;
 
 export interface AttestInput {
   requestId: string;
@@ -172,7 +178,7 @@ export class Attester {
     const log = this.opts.log;
     try {
       const rows = this.db
-        .prepare(`SELECT * FROM attestations WHERE state IN ('pending','sent') AND next_attempt_at <= ? ORDER BY created_at LIMIT ?`)
+        .prepare(`SELECT * FROM attestations WHERE state IN ('pending','sent','failed') AND next_attempt_at <= ? ORDER BY created_at LIMIT ?`)
         .all(Date.now(), MAX_BATCH) as unknown as Row[];
       if (rows.length === 0) return;
 
@@ -184,59 +190,143 @@ export class Attester {
             .catch(() => 0n),
         ),
       );
-      const todo = rows.filter((r, i) => {
-        if (onchain[i]! > 0n) {
-          this.db.prepare(`UPDATE attestations SET state = 'confirmed', confirmed_at = ? WHERE request_id = ?`).run(Date.now(), r.request_id);
-          return false;
-        }
-        return true;
-      });
+      const todo: Row[] = [];
+      for (const [i, r] of rows.entries()) {
+        if (onchain[i]! > 0n) await this.markConfirmedFromChain(r);
+        else todo.push(r);
+      }
       if (todo.length === 0) return;
 
-      const items = todo.map((r) => ({
-        requestId: r.request_id_hash,
-        responseHash: r.response_hash,
-        token: r.token,
-        feedUpdatedAt: BigInt(r.feed_updated_at),
-        feedAnswer: BigInt(r.feed_answer),
-        status: r.feed_status,
-        band: r.band,
-        route: r.route,
-      }));
-
       try {
-        const hash = await this.wallet.writeContract({
-          address: this.opts.ledger!,
-          abi: vigiliaLedgerAbi,
-          functionName: "attestBatch",
-          args: [items],
-          chain: baseSepolia,
-          account: this.wallet.account!,
-          dataSuffix: this.dataSuffix,
-        });
-        const ids = todo.map((r) => r.request_id);
-        const mark = this.db.prepare(`UPDATE attestations SET state = 'sent', tx_hash = ? WHERE request_id = ?`);
-        for (const id of ids) mark.run(hash, id);
-
-        const receipt = await this.client.waitForTransactionReceipt({ hash, timeout: 60_000 });
-        if (receipt.status !== "success") throw new Error(`attestBatch reverted in ${hash}`);
-        const done = this.db.prepare(
-          `UPDATE attestations SET state = 'confirmed', tx_hash = ?, block_number = ?, confirmed_at = ?, last_error = NULL WHERE request_id = ?`,
-        );
-        for (const id of ids) done.run(hash, Number(receipt.blockNumber), Date.now(), id);
-        log.info({ tx: hash, count: ids.length, block: Number(receipt.blockNumber) }, "attestations confirmed");
+        await this.send(todo);
       } catch (err) {
-        const msg = err instanceof Error ? err.message.slice(0, 300) : String(err);
-        const retry = this.db.prepare(
-          `UPDATE attestations SET attempts = attempts + 1, last_error = ?, next_attempt_at = ?,
-             state = CASE WHEN attempts + 1 >= ? THEN 'failed' ELSE 'pending' END
-           WHERE request_id = ?`,
-        );
-        for (const r of todo) retry.run(msg, Date.now() + Math.min(600_000, 2 ** r.attempts * 15_000), MAX_ATTEMPTS, r.request_id);
+        const msg = errMessage(err);
+        if (todo.length > 1) {
+          // One bad row reverts the whole batch. Simulate each row alone: the ones that would
+          // revert are set aside, the rest go out again on the next flush without waiting.
+          const bad = await this.findRevertingRows(todo);
+          if (bad.size > 0 && bad.size < todo.length) {
+            this.backoff(todo.filter((r) => bad.has(r.request_id)), msg);
+            for (const r of todo.filter((r) => !bad.has(r.request_id))) {
+              this.db.prepare(`UPDATE attestations SET state = 'pending' WHERE request_id = ?`).run(r.request_id);
+            }
+            log.error({ err: msg, isolated: bad.size, count: todo.length }, "attestation batch reverted; isolated the bad rows");
+            return;
+          }
+        }
+        this.backoff(todo, msg);
         log.error({ err: msg, count: todo.length }, "attestation flush failed; will retry with backoff");
       }
     } finally {
       this.flushing = false;
     }
   }
+
+  private item(r: Row) {
+    return {
+      requestId: r.request_id_hash,
+      responseHash: r.response_hash,
+      token: r.token,
+      feedUpdatedAt: BigInt(r.feed_updated_at),
+      feedAnswer: BigInt(r.feed_answer),
+      status: r.feed_status,
+      band: r.band,
+      route: r.route,
+    };
+  }
+
+  private async send(todo: Row[]): Promise<void> {
+    const wallet = this.wallet!;
+    const hash = await wallet.writeContract({
+      address: this.opts.ledger!,
+      abi: vigiliaLedgerAbi,
+      functionName: "attestBatch",
+      args: [todo.map((r) => this.item(r))],
+      chain: baseSepolia,
+      account: wallet.account!,
+      dataSuffix: this.dataSuffix,
+    });
+    const ids = todo.map((r) => r.request_id);
+    const mark = this.db.prepare(`UPDATE attestations SET state = 'sent', tx_hash = ? WHERE request_id = ?`);
+    for (const id of ids) mark.run(hash, id);
+
+    const receipt = await this.client.waitForTransactionReceipt({ hash, timeout: 60_000 });
+    if (receipt.status !== "success") throw new Error(`attestBatch reverted in ${hash}`);
+    const done = this.db.prepare(
+      `UPDATE attestations SET state = 'confirmed', tx_hash = ?, block_number = ?, confirmed_at = ?, last_error = NULL WHERE request_id = ?`,
+    );
+    for (const id of ids) done.run(hash, Number(receipt.blockNumber), Date.now(), id);
+    this.opts.log.info({ tx: hash, count: ids.length, block: Number(receipt.blockNumber) }, "attestations confirmed");
+  }
+
+  /** Simulate each row as a single attest() and return the ids of the ones that would revert. */
+  private async findRevertingRows(rows: Row[]): Promise<Set<string>> {
+    const bad = new Set<string>();
+    for (const r of rows) {
+      try {
+        await this.client.simulateContract({
+          address: this.opts.ledger!,
+          abi: vigiliaLedgerAbi,
+          functionName: "attest",
+          args: [this.item(r)],
+          account: this.wallet!.account!,
+        });
+      } catch (err) {
+        // Only a revert marks a row as bad; a network error says nothing about the row.
+        if (/revert/i.test(errMessage(err))) bad.add(r.request_id);
+      }
+    }
+    return bad;
+  }
+
+  private backoff(rows: Row[], msg: string): void {
+    const retry = this.db.prepare(
+      `UPDATE attestations SET attempts = attempts + 1, last_error = ?, next_attempt_at = ?,
+         state = CASE WHEN attempts + 1 >= ? THEN 'failed' ELSE 'pending' END
+       WHERE request_id = ?`,
+    );
+    for (const r of rows) {
+      const delay = r.attempts + 1 >= MAX_ATTEMPTS ? FAILED_RETRY_MS : Math.min(600_000, 2 ** r.attempts * 15_000);
+      retry.run(msg, Date.now() + delay, MAX_ATTEMPTS, r.request_id);
+    }
+  }
+
+  /**
+   * The ledger already holds this row (an earlier send landed after its receipt timed out, or a
+   * retry raced it). Record the transaction and block it landed in, so the proof page can link it.
+   */
+  private async markConfirmedFromChain(r: Row): Promise<void> {
+    const where = (await this.locateOnchain(r).catch(() => null)) ?? { tx: r.tx_hash, block: r.block_number };
+    this.db
+      .prepare(`UPDATE attestations SET state = 'confirmed', tx_hash = ?, block_number = ?, confirmed_at = ?, last_error = NULL WHERE request_id = ?`)
+      .run(where.tx, where.block, Date.now(), r.request_id);
+  }
+
+  private async locateOnchain(r: Row): Promise<{ tx: string; block: number } | null> {
+    if (r.tx_hash) {
+      const receipt = await this.client.getTransactionReceipt({ hash: r.tx_hash as Hex }).catch(() => null);
+      if (receipt?.status === "success") return { tx: r.tx_hash, block: Number(receipt.blockNumber) };
+    }
+    // Scan forward for the Attested event from about when the row was created.
+    const head = await this.client.getBlockNumber();
+    const ageBlocks = BigInt(Math.max(0, Math.floor((Date.now() - r.created_at) / 1000 / BLOCK_SECONDS) + 300));
+    let from = head > ageBlocks ? head - ageBlocks : 0n;
+    for (let i = 0; i < LOG_MAX_CHUNKS && from <= head; i++) {
+      const to = from + LOG_CHUNK - 1n < head ? from + LOG_CHUNK - 1n : head;
+      const logs = await this.client.getContractEvents({
+        address: this.opts.ledger!,
+        abi: vigiliaLedgerAbi,
+        eventName: "Attested",
+        args: { requestId: r.request_id_hash },
+        fromBlock: from,
+        toBlock: to,
+      });
+      const hit = logs[0];
+      if (hit?.transactionHash && hit.blockNumber !== null) return { tx: hit.transactionHash, block: Number(hit.blockNumber) };
+      from = to + 1n;
+    }
+    return null;
+  }
 }
+
+const errMessage = (err: unknown) => (err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300));

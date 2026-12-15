@@ -19,11 +19,18 @@ import type { MarketSnapshot, TokenInfo } from "./market";
 
 const iso = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
 
-/** "Sunday 20:00 ET" for flag text. */
+/** "Sunday 20:00 ET" for flag text, in the calendar's own time zone. */
 export function reopenLabel(d: Date | null, tz: string): string | undefined {
   if (!d) return undefined;
   const fmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  return `${fmt.format(d).replace(",", "")} ET`;
+  return `${fmt.format(d).replace(",", "")} ${zoneLabel(d, tz)}`;
+}
+
+/** "ET" for New York (EST and EDT both read as ET), otherwise the zone's own short name. */
+function zoneLabel(d: Date, tz: string): string {
+  if (tz === "America/New_York") return "ET";
+  const part = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "short" }).formatToParts(d).find((p) => p.type === "timeZoneName");
+  return part?.value ?? tz;
 }
 
 function feedBlock(s: Omit<MarketSnapshot, "rounds">, status: FeedStatusResult): FeedBlock {

@@ -78,10 +78,13 @@ export interface RouteStats {
   own: { calls: number; revenueUsd: number };
 }
 
-/** N12: revenue split into external payers and Val's own wallets. */
+/**
+ * N12: revenue split into external payers and Val's own wallets. Only calls with a settled payer
+ * count: a row without one has no proof that money moved.
+ */
 export function stats(db: Db): { routes: RouteStats[]; totals: { external: { calls: number; revenueUsd: number }; own: { calls: number; revenueUsd: number } } } {
   const rows = db
-    .prepare(`SELECT route, is_own AS isOwn, COUNT(*) AS calls, COALESCE(SUM(amount_usd), 0) AS revenue FROM calls GROUP BY route, is_own`)
+    .prepare(`SELECT route, is_own AS isOwn, COUNT(*) AS calls, COALESCE(SUM(amount_usd), 0) AS revenue FROM calls WHERE payer IS NOT NULL GROUP BY route, is_own`)
     .all() as { route: string; isOwn: number; calls: number; revenue: number }[];
   const byRoute = new Map<string, RouteStats>();
   const totals = { external: { calls: 0, revenueUsd: 0 }, own: { calls: 0, revenueUsd: 0 } };
