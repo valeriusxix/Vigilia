@@ -14,6 +14,7 @@ import { createPublicClient, http, type PublicClient } from "viem";
 import { base } from "viem/chains";
 import { pino } from "pino";
 import { BaseStocksApi } from "../apps/api/src/chain/baseApi";
+import { aggregatorV3Abi } from "../apps/api/src/chain/abis";
 import { readLatest } from "../apps/api/src/chain/feeds";
 
 const descriptionAbi = [{ type: "function", name: "description", stateMutability: "view", inputs: [], outputs: [{ type: "string" }] }] as const;
@@ -26,6 +27,16 @@ const fromNav = process.argv.includes("--from-nav-feeds");
 
 type Entry = { ticker: string; token: `0x${string}`; feed: `0x${string}` };
 type FeedsFile = { _note?: string; chainId: number; sequencerUptimeFeed: `0x${string}` | null; feeds: Entry[] };
+
+const NOTE_BASE =
+  "Chainlink tokenized-equity feed proxy per B20 token address on Base mainnet (chain 8453). Fill from an official source only (AGENT.md N5): Base's Tokenized Stocks API GET /v1/tokenized-stocks/nav-feeds or Chainlink's 'Base Tokenized Equities (Coinbase B20)' docs page. Run `pnpm verify-feeds` after any change.";
+
+/** The note is rewritten on every write, so it always says where the feeds came from and when. */
+function noteFor(old: string | undefined, writtenOn: string): string {
+  // Keep the sentence about the sequencer feed's source, which this script does not write.
+  const seq = old?.match(/sequencerUptimeFeed is [^]*$/)?.[0];
+  return `${NOTE_BASE} The feeds below were written by \`pnpm verify-feeds --from-nav-feeds\` on ${writtenOn}.${seq ? ` ${seq}` : ""}`;
+}
 
 const log = pino({ level: "warn" });
 const client = createPublicClient({ chain: base, transport: http(rpc, { timeout: 15_000 }) }) as PublicClient;
@@ -103,10 +114,27 @@ async function main() {
 
   if (fromNav) {
     file.feeds = good.sort((a, b) => a.ticker.localeCompare(b.ticker));
+    file._note = noteFor(file._note, new Date().toISOString().slice(0, 10));
     writeFileSync(feedsPath, `${JSON.stringify(file, null, 2)}\n`);
     console.log(`\nWrote ${good.length} verified feeds to config/feeds.base-mainnet.json (${failed} left out).`);
   }
   if (!file.sequencerUptimeFeed) console.warn("\nNote: sequencerUptimeFeed is null. Add Base's L2 sequencer uptime feed from Chainlink's docs.");
+  else {
+    // The sequencer feed is checked too: a wrong address there would mark every price STALE, or none.
+    try {
+      const desc = await client.readContract({ address: file.sequencerUptimeFeed, abi: descriptionAbi, functionName: "description" });
+      // Not readLatest: it rejects a zero answer, and 0 is how this feed says "up".
+      const [, answer] = await client.readContract({ address: file.sequencerUptimeFeed, abi: aggregatorV3Abi, functionName: "latestRoundData" });
+      console.log(`\nsequencer ${file.sequencerUptimeFeed}  "${desc}"  answer ${answer} (0 = up)`);
+      if (!/sequencer/i.test(desc)) {
+        failed++;
+        console.error(`    FAIL sequencerUptimeFeed: description "${desc}" is not a sequencer uptime feed`);
+      }
+    } catch (err) {
+      failed++;
+      console.error(`    FAIL sequencerUptimeFeed: read failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   if (failed) {
     console.error(`\n${failed} feed(s) failed.`);
     process.exit(1);

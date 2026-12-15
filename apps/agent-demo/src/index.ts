@@ -8,12 +8,18 @@ import { privateKeyToAccount } from "viem/accounts";
 
 const API = (process.env.VIGILIA_API_URL ?? "http://localhost:8402").replace(/\/$/, "");
 const key = process.env.DEMO_PRIVATE_KEY;
-const TOKENS = Number(process.env.DEMO_TOKENS ?? 2);
+const TOKENS = Number(process.env.DEMO_TOKENS || 2);
 
 const ESC = String.fromCharCode(27);
 const dim = (s: string) => `${ESC}[2m${s}${ESC}[0m`;
 const gold = (s: string) => `${ESC}[33m${s}${ESC}[0m`;
 const line = (label: string, value: string) => console.log(`  ${dim(label.padEnd(12))} ${value}`);
+
+// Each token costs three paid calls, so the count is bounded as well as checked.
+if (!Number.isInteger(TOKENS) || TOKENS < 1 || TOKENS > 10) {
+  console.error(`DEMO_TOKENS must be a whole number from 1 to 10 (got "${process.env.DEMO_TOKENS}").`);
+  process.exit(1);
+}
 
 if (!key || !/^0x[0-9a-fA-F]{64}$/.test(key)) {
   console.error("Set DEMO_PRIVATE_KEY (a test wallet holding Base Sepolia USDC). It is never printed.");
@@ -81,7 +87,8 @@ async function call(name: string, method: "GET" | "POST", path: string, body?: u
   }
 
   const res = await payFetch(`${API}${path}`, init);
-  const json = (await res.json()) as Json;
+  // A proxy error page or an empty body should be reported, not crash the run.
+  const json = (await res.json().catch(() => ({}))) as Json;
   if (!res.ok) {
     // A 402 after paying means the facilitator refused the payment; its reason rides in PAYMENT-REQUIRED.
     const again = res.status === 402 ? res.headers.get("payment-required") : null;

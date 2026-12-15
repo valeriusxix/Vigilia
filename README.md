@@ -21,7 +21,7 @@ what came before: the idea of a position-risk desk with plain-language advice co
 
 | | |
 |---|---|
-| `apps/api` | the paid API. express + x402. free routes for the watch list and the ledger, paid routes for quote ($0.01), risk ($0.03) and advise ($0.10). a check that fails returns 5xx and you're not charged. |
+| `apps/api` | the paid API. express + x402. free routes for the watch list and the ledger, paid routes for quote ($0.01), risk ($0.03) and advise ($0.10). a check that fails returns a 4xx or 5xx and you're not charged. |
 | `apps/web` | the site. a 3D watch over the tokenized stocks, a risk lab, a ledger page that re-hashes every answer in your browser and checks it against base, and a page for agents. |
 | `apps/agent-demo` | a tiny agent that pays the API end to end with test USDC. runs once, prints every 402 and every receipt. |
 | `packages/engine` | the math: feed status, market calendar, volatility, gap risk, liquidation numbers. no network, fully tested. |
@@ -38,7 +38,7 @@ needs node 22.13+ and pnpm 10.
 pnpm install
 cp .env.example .env        # fill in what you have, everything else stays off
 pnpm verify-feeds --from-nav-feeds   # pulls the feed list from Base's API and checks each feed onchain
-pnpm calibrate                       # prints how often each feed updates (every token uses the 25 h freshness default)
+pnpm calibrate                       # prints how often each feed updates (report only: every token uses the 25 h freshness default)
 pnpm dev:api                         # http://localhost:8402
 pnpm dev:web                         # http://localhost:5173
 ```
@@ -46,6 +46,9 @@ pnpm dev:web                         # http://localhost:5173
 no `X402_PAY_TO` → the paid routes answer for free (local only, it refuses to start that way in production).
 no `ANTHROPIC_API_KEY` (or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` for a gateway like orbio) → `/v1/advise` says the advisory is unavailable and doesn't charge.
 no `LEDGER_ADDRESS` / `ATTESTER_PRIVATE_KEY` → answers still work, they just aren't written onchain.
+`X402_PAY_TO` must be a real address you control: the zero address is refused, since payments sent there are burned.
+`TRUST_PROXY_HOPS` is how many proxies sit in front of the API (1 behind railway alone, 2 if the site reaches it through a vercel rewrite). rate limits key on the client IP, so get this right.
+on mainnet (`NETWORK_MODE=mainnet`, only with Val's go-ahead) payments settle through coinbase's CDP facilitator, signed with `CDP_API_KEY_ID` / `CDP_API_KEY_SECRET`.
 
 the ledger:
 
@@ -55,7 +58,9 @@ cd contracts && npm install && npm test
 ATTESTER_ADDRESS=0x... npm run deploy:sepolia   # asks for the deployer key in a hidden prompt
 ```
 
-then set `LEDGER_ADDRESS` and `ATTESTER_PRIVATE_KEY` on the API, and `VITE_LEDGER_ADDRESS` on the site.
+then set `LEDGER_ADDRESS` and `ATTESTER_PRIVATE_KEY` on the API, and `VITE_LEDGER_ADDRESS` on the site. to verify the source on basescan: `BASESCAN_API_KEY=... npm run verify:sepolia -- <address> src/VigiliaLedger.sol:VigiliaLedger`.
+
+the ledger at the address above is the dec 12 build. the current contract also refuses a zero request id, a zero token and a route outside 1 to 4, and can't be renounced; those checks only apply once it's redeployed.
 
 putting the site on vercel: root directory `apps/web`, project name `vigilia`, with the clean name `vigiliaapp.vercel.app` added under Project Settings > Domains. set `VITE_API_URL` to the API's address.
 
