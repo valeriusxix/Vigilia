@@ -171,7 +171,49 @@ contract VigiliaLedgerTest is Test {
         assertFalse(ok);
     }
 
+    function test_rejectsZeroRequestId() public {
+        VigiliaLedger.Attestation memory a = _item(1);
+        a.requestId = bytes32(0);
+        vm.prank(attester);
+        vm.expectRevert(VigiliaLedger.ZeroRequestId.selector);
+        ledger.attest(a);
+    }
+
+    function test_rejectsZeroToken() public {
+        VigiliaLedger.Attestation memory a = _item(1);
+        a.token = address(0);
+        vm.prank(attester);
+        vm.expectRevert(VigiliaLedger.ZeroToken.selector);
+        ledger.attest(a);
+    }
+
+    function test_rejectsUnknownRoute() public {
+        VigiliaLedger.Attestation memory a = _item(1);
+        a.route = 0;
+        vm.startPrank(attester);
+        vm.expectRevert(abi.encodeWithSelector(VigiliaLedger.InvalidRoute.selector, uint8(0)));
+        ledger.attest(a);
+        a.route = 5;
+        vm.expectRevert(abi.encodeWithSelector(VigiliaLedger.InvalidRoute.selector, uint8(5)));
+        ledger.attest(a);
+        a.route = 4;
+        ledger.attest(a);
+        vm.stopPrank();
+    }
+
+    function test_renounceOwnershipIsDisabled() public {
+        vm.prank(owner);
+        vm.expectRevert(VigiliaLedger.RenounceDisabled.selector);
+        ledger.renounceOwnership();
+        assertEq(ledger.owner(), owner);
+
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, stranger));
+        ledger.renounceOwnership();
+    }
+
     function testFuzz_attestAnyRequestOnce(bytes32 requestId, bytes32 responseHash, int256 answer) public {
+        vm.assume(requestId != bytes32(0));
         VigiliaLedger.Attestation memory a = _item(0);
         a.requestId = requestId;
         a.responseHash = responseHash;

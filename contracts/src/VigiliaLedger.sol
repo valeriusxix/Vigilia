@@ -32,10 +32,11 @@ contract VigiliaLedger is Ownable2Step {
         int256 feedAnswer; // Chainlink answer used (8 decimals)
         FeedStatus status;
         RiskBand band;
-        uint8 route; // 1 quote, 2 risk, 3 advise, 4 portfolio
+        uint8 route; // 1 quote, 2 risk, 3 advise; 4 is reserved for a later route
     }
 
     uint256 public constant MAX_BATCH = 50;
+    uint8 public constant MAX_ROUTE = 4;
 
     mapping(bytes32 requestId => uint64 timestamp) public attestedAt;
     mapping(address account => bool allowed) public isAttester;
@@ -57,6 +58,10 @@ contract VigiliaLedger is Ownable2Step {
     error AlreadyAttested(bytes32 requestId);
     error EmptyBatch();
     error BatchTooLarge(uint256 size);
+    error ZeroRequestId();
+    error ZeroToken();
+    error InvalidRoute(uint8 route);
+    error RenounceDisabled();
 
     constructor(address initialOwner) Ownable(initialOwner) {}
 
@@ -83,7 +88,16 @@ contract VigiliaLedger is Ownable2Step {
         emit AttesterSet(attester, allowed);
     }
 
+    /// @notice Disabled: without an owner no attester could ever be added or removed again.
+    function renounceOwnership() public view override onlyOwner {
+        revert RenounceDisabled();
+    }
+
     function _attest(Attestation calldata a) private {
+        // A record nobody can look up, or that names no token or route, proves nothing.
+        if (a.requestId == bytes32(0)) revert ZeroRequestId();
+        if (a.token == address(0)) revert ZeroToken();
+        if (a.route == 0 || a.route > MAX_ROUTE) revert InvalidRoute(a.route);
         if (attestedAt[a.requestId] != 0) revert AlreadyAttested(a.requestId);
         uint64 nowTs = uint64(block.timestamp);
         attestedAt[a.requestId] = nowTs;

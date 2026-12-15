@@ -5,7 +5,8 @@
     "build": "node node_modules/@foundry-rs/forge/bin.mjs build",
     "test": "node node_modules/@foundry-rs/forge/bin.mjs test -vv",
     "gas": "node node_modules/@foundry-rs/forge/bin.mjs test --gas-report",
-    "deploy:sepolia": "node node_modules/@foundry-rs/forge/bin.mjs script script/Deploy.s.sol --rpc-url https://sepolia.base.org --interactives 1 --broadcast"
+    "deploy:sepolia": "node node_modules/@foundry-rs/forge/bin.mjs script script/Deploy.s.sol --rpc-url https://sepolia.base.org --interactives 1 --broadcast",
+    "verify:sepolia": "node node_modules/@foundry-rs/forge/bin.mjs verify-contract --rpc-url https://sepolia.base.org --guess-constructor-args --watch"
   },
   "devDependencies": {
     "@foundry-rs/forge": "1.7.1",
