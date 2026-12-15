@@ -1,7 +1,7 @@
 {
-  "_note": "Chainlink tokenized-equity feed proxy per B20 token address on Base mainnet (chain 8453). Fill from an official source only (AGENT.md N5): Base's Tokenized Stocks API GET /v1/tokenized-stocks/nav-feeds or Chainlink's 'Base Tokenized Equities (Coinbase B20)' docs page. Run `pnpm verify-feeds` after any change. Left empty on purpose: the build session that wrote this could not reach either source.",
+  "_note": "Chainlink tokenized-equity feed proxy per B20 token address on Base mainnet (chain 8453). Fill from an official source only (AGENT.md N5): Base's Tokenized Stocks API GET /v1/tokenized-stocks/nav-feeds or Chainlink's 'Base Tokenized Equities (Coinbase B20)' docs page. Run `pnpm verify-feeds` after any change. The feeds below were written by `pnpm verify-feeds --from-nav-feeds`. sequencerUptimeFeed is Base's L2 Sequencer Uptime Status Feed from Chainlink's docs (docs.chain.link/data-feeds/l2-sequencer-feeds), checked onchain Dec 15 2026.",
   "chainId": 8453,
-  "sequencerUptimeFeed": null,
+  "sequencerUptimeFeed": "0xbcf85224fc0756b9fa45aa7892530b47e10b6433",
   "feeds": [
     {
       "ticker": "AAPL",

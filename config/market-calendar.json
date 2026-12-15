@@ -1,5 +1,5 @@
 {
-  "_note": "Feed session model for Chainlink's 24/5 tokenized-equity feeds. One session per US trading day D, from (D-1) 20:00 to D 20:00 America/New_York, i.e. Sunday 20:00 ET to Friday 20:00 ET. Boundaries are an assumption until scripts/calibrate-heartbeat.ts confirms them. Holidays: NYSE full-day closures from ICE's 2026-2028 calendar announcement. Early closes (2026-11-27, 2026-12-24, 2027-11-26) are not modelled; the overnight session still runs.",
+  "_note": "Feed session model for Chainlink's 24/5 tokenized-equity feeds. One session per US trading day D, from (D-1) 20:00 to D 20:00 America/New_York, i.e. Sunday 20:00 ET to Friday 20:00 ET. Boundaries are an assumption until scripts/calibrate-heartbeat.ts confirms them. Holidays: NYSE full-day closures for 2026-2028 (2026-2027 from ICE's calendar announcement; 2028 from NYSE's holiday rules, check it against ICE's list when published; New Year's Day 2028 falls on a Saturday and is not observed). Early closes (2026-11-27, 2026-12-24, 2027-11-26) are not modelled; the overnight session still runs. The API logs a warning when the list is about to run out.",
   "timezone": "America/New_York",
   "sessionBoundary": "20:00",
   "holidays": [
@@ -22,7 +22,16 @@
     "2027-07-05",
     "2027-09-06",
     "2027-11-25",
-    "2027-12-24"
+    "2027-12-24",
+    "2028-01-17",
+    "2028-02-21",
+    "2028-04-14",
+    "2028-05-29",
+    "2028-06-19",
+    "2028-07-04",
+    "2028-09-04",
+    "2028-11-23",
+    "2028-12-25"
   ],
   "liveness": {
     "_note": "Base docs: during market hours feeds update on a 0.5% deviation or a 24-hour heartbeat, so a quiet feed can legitimately go hours without an update. Every token uses defaultMaxLiveAgeSeconds (heartbeat plus 5%). A per-token override can go in maxLiveAgeSeconds, keyed by token address, but none is set: 3x the median gap marked healthy feeds stale (Dec 11 calibration).",

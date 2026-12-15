@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSessionOpen, nextSessionOpen, openRunEnd, sameOpenRun, weekFraction, zonedToUtc } from "../src/calendar";
+import { isSessionOpen, nextSessionOpen, openRunEnd, openRunStart, sameOpenRun, zonedToUtc } from "../src/calendar";
 import { at, calendar } from "./helpers";
 
 describe("market calendar (24/5 model, America/New_York)", () => {
@@ -44,9 +44,10 @@ describe("market calendar (24/5 model, America/New_York)", () => {
     expect(sameOpenRun(at("2026-12-11T20:00:00Z"), at("2026-12-14T15:00:00Z"), calendar)).toBe(false);
   });
 
-  it("places the moment in the trading week", () => {
-    // Sunday 00:00 ET -> 0; Wednesday 12:00 ET -> 3.5/7
-    expect(weekFraction(at("2026-12-13T05:00:00Z"), calendar)).toBeCloseTo(0, 6);
-    expect(weekFraction(at("2026-12-09T17:00:00Z"), calendar)).toBeCloseTo(3.5 / 7, 6);
+  it("finds the start of a contiguous open run", () => {
+    expect(openRunStart(at("2026-12-09T18:00:00Z"), calendar)?.toISOString()).toBe("2026-12-07T01:00:00.000Z"); // Sun 20:00 ET
+    expect(openRunStart(at("2026-12-12T15:00:00Z"), calendar)).toBeNull();
+    // After Christmas (Fri 2026-12-25) the run restarts on Sun 2026-12-27 20:00 ET.
+    expect(openRunStart(at("2026-12-29T15:00:00Z"), calendar)?.toISOString()).toBe("2026-12-28T01:00:00.000Z");
   });
 });

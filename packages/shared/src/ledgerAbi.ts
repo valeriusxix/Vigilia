@@ -1,5 +1,5 @@
-// ABI for contracts/src/VigiliaLedger.sol. Kept by hand so the web bundle
-// doesn't depend on Foundry output; contracts/test checks the same shapes.
+// ABI for contracts/src/VigiliaLedger.sol. Kept by hand so the web bundle doesn't depend on
+// Foundry output; apps/api/test/ledgerAbi.test.ts checks it against the Solidity source.
 const attestationTuple = {
   type: "tuple",
   components: [
@@ -36,6 +36,7 @@ export const vigiliaLedgerAbi = [
   { type: "function", name: "attestedAt", stateMutability: "view", inputs: [{ name: "requestId", type: "bytes32" }], outputs: [{ type: "uint64" }] },
   { type: "function", name: "isAttester", stateMutability: "view", inputs: [{ name: "", type: "address" }], outputs: [{ type: "bool" }] },
   { type: "function", name: "MAX_BATCH", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+  { type: "function", name: "MAX_ROUTE", stateMutability: "view", inputs: [], outputs: [{ type: "uint8" }] },
   {
     type: "event",
     name: "Attested",
@@ -56,4 +57,8 @@ export const vigiliaLedgerAbi = [
   { type: "error", name: "AlreadyAttested", inputs: [{ name: "requestId", type: "bytes32" }] },
   { type: "error", name: "EmptyBatch", inputs: [] },
   { type: "error", name: "BatchTooLarge", inputs: [{ name: "size", type: "uint256" }] },
+  { type: "error", name: "ZeroRequestId", inputs: [] },
+  { type: "error", name: "ZeroToken", inputs: [] },
+  { type: "error", name: "InvalidRoute", inputs: [{ name: "route", type: "uint8" }] },
+  { type: "error", name: "RenounceDisabled", inputs: [] },
 ] as const;

@@ -9,6 +9,7 @@ export type FlagCode =
   | "MULTIPLIER_CHANGE_SCHEDULED"
   | "LOW_HISTORY"
   | "NEAR_LIQUIDATION"
+  | "LIQUIDATABLE_NOW"
   | "SEQUENCER_DOWN";
 
 export interface Flag {
@@ -36,9 +37,10 @@ export interface FeedSnapshot {
 
 export interface FeedStatusResult {
   status: FeedStatus;
+  /** Seconds since the feed's last update. */
   ageSeconds: number;
   sessionOpen: boolean;
-  /** Next session open, null when LIVE or when the session is open now. */
+  /** Next session open, null when LIVE, when the session is open now, or when PAUSED (no known resume time). */
   nextExpectedLiveAt: Date | null;
   hoursToReopen: number;
   sequencerDown: boolean;

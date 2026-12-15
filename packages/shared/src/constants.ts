@@ -15,7 +15,7 @@ export const ROUTES = {
   quote: { id: 1, method: "GET", path: "/v1/quote", price: "$0.01", priceUsd: 0.01 },
   risk: { id: 2, method: "POST", path: "/v1/risk", price: "$0.03", priceUsd: 0.03 },
   advise: { id: 3, method: "POST", path: "/v1/advise", price: "$0.10", priceUsd: 0.1 },
-  portfolio: { id: 4, method: "GET", path: "/v1/portfolio", price: "$0.05", priceUsd: 0.05 },
+  // Route id 4 is reserved in VigiliaLedger for /v1/portfolio, which is not built.
 } as const;
 export type RouteName = keyof typeof ROUTES;
 
@@ -26,6 +26,7 @@ export const FLAG_CODES = [
   "MULTIPLIER_CHANGE_SCHEDULED",
   "LOW_HISTORY",
   "NEAR_LIQUIDATION",
+  "LIQUIDATABLE_NOW",
   "SEQUENCER_DOWN",
 ] as const;
 export type FlagCode = (typeof FLAG_CODES)[number];
@@ -34,5 +35,3 @@ export type FlagCode = (typeof FLAG_CODES)[number];
 export const FEED_DECIMALS = 8;
 /** B20 multipliers are WAD-scaled. */
 export const WAD = 10n ** 18n;
-
-export const LAUNCH_SET = ["AAPL", "AMZN", "GOOGL", "META", "MSFT", "NVDA", "TSLA"] as const;

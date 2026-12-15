@@ -8,6 +8,11 @@ export interface FlagContext {
   lowHistory: boolean;
   /** Pre-formatted for the visitor, e.g. "Sunday 20:00 ET". */
   reopenLabel?: string;
+  /**
+   * When volatility is unknown, a position closer to liquidation than this fraction is still
+   * flagged (unknown gap risk is not low gap risk). Defaults to 0.12, the HIGH band threshold.
+   */
+  unknownVolNearFraction?: number;
 }
 
 /** Flags in a fixed order: feed state first, then data quality, then position. */
@@ -16,7 +21,10 @@ export function computeFlags(ctx: FlagContext): Flag[] {
   const s = ctx.status;
 
   if (s.sequencerDown) {
-    flags.push({ code: "SEQUENCER_DOWN", text: "Base's sequencer uptime feed reports it is down. Every price is treated as stale." });
+    flags.push({
+      code: "SEQUENCER_DOWN",
+      text: "Base's sequencer uptime feed reports it is down or came back less than an hour ago. Every price is treated as stale.",
+    });
   }
   if (s.status === "FROZEN") {
     const when = ctx.reopenLabel ? ` until ${ctx.reopenLabel}` : " until markets reopen";
@@ -39,11 +47,24 @@ export function computeFlags(ctx: FlagContext): Flag[] {
     flags.push({ code: "LOW_HISTORY", text: "Too little recent price history to estimate volatility. Gap risk is unknown, not low." });
   }
   const p = ctx.position;
-  if (p && p.distancePct !== undefined && ctx.gap.move95 !== null && !p.liquidatableNow) {
-    if (p.distancePct / 100 < 2 * ctx.gap.move95) {
+  if (p?.liquidatableNow) {
+    flags.push({
+      code: "LIQUIDATABLE_NOW",
+      text: "At the last feed price this position is at or past its liquidation price. It can be liquidated now.",
+    });
+  } else if (p && p.distancePct !== undefined) {
+    const distance = p.distancePct / 100;
+    if (ctx.gap.move95 !== null) {
+      if (distance < 2 * ctx.gap.move95) {
+        flags.push({
+          code: "NEAR_LIQUIDATION",
+          text: `The liquidation price is ${p.distancePct}% away, inside twice the 95% move expected ${s.sessionOpen ? "over the next hour" : "before the reopen"}.`,
+        });
+      }
+    } else if (distance < (ctx.unknownVolNearFraction ?? 0.12)) {
       flags.push({
         code: "NEAR_LIQUIDATION",
-        text: `The liquidation price is ${p.distancePct}% away, inside twice the 95% move expected before the reopen.`,
+        text: `The liquidation price is ${p.distancePct}% away, and there is too little price history to say how far the price could move.`,
       });
     }
   }

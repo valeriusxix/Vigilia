@@ -6,20 +6,36 @@ export const addressSchema = z
   .regex(/^0x[0-9a-fA-F]{40}$/, "must be a 0x-prefixed 20-byte address")
   .transform((s) => s.toLowerCase() as `0x${string}`);
 
-/** Positive decimal string, e.g. "12.5". No exponents, no signs. */
+/** Plain decimal string, e.g. "12.5". No exponents, no signs. */
 const decimalString = z.string().regex(/^\d+(\.\d+)?$/, "must be a plain decimal string like \"12.5\"");
-const positiveDecimal = decimalString.refine((s) => Number(s) > 0, "must be greater than 0");
+
+/** A decimal string with at most `dp` decimal places and a value in [min, max] (`min` exclusive when `minExclusive`). */
+function boundedDecimal(opts: { dp: number; max: number; min?: number; minExclusive?: boolean }) {
+  const { dp, max, min = 0, minExclusive = true } = opts;
+  return decimalString
+    .refine((s) => (s.split(".")[1] ?? "").length <= dp, `at most ${dp} decimal places`)
+    .refine((s) => (minExclusive ? Number(s) > min : Number(s) >= min), minExclusive ? `must be greater than ${min}` : `must be at least ${min}`)
+    .refine((s) => Number(s) <= max, `must be at most ${max.toLocaleString("en-US")}`);
+}
+
+/** Upper bounds keep every number the engine returns in a sane range. */
+export const POSITION_LIMITS = {
+  amountTokens: 1e12,
+  entryPrice: 1e9,
+  debtUsd: 1e15,
+  borrowAprPct: 1000,
+} as const;
 
 export const positionInputSchema = z
   .object({
     token: addressSchema,
-    amountTokens: positiveDecimal,
-    entryPrice: positiveDecimal.optional(),
-    debtUsd: positiveDecimal.optional(),
+    amountTokens: boundedDecimal({ dp: 18, max: POSITION_LIMITS.amountTokens }),
+    entryPrice: boundedDecimal({ dp: 8, max: POSITION_LIMITS.entryPrice }).optional(),
+    debtUsd: boundedDecimal({ dp: 6, max: POSITION_LIMITS.debtUsd }).optional(),
     liquidationLtv: decimalString
       .refine((s) => Number(s) > 0 && Number(s) < 1, "must be between 0 and 1 (exclusive)")
       .optional(),
-    borrowAprPct: decimalString.optional(),
+    borrowAprPct: boundedDecimal({ dp: 4, max: POSITION_LIMITS.borrowAprPct, minExclusive: false }).optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -117,6 +133,8 @@ export const stockListItemSchema = z.object({
   name: z.string(),
   multiplier: z.string(),
   feed: feedBlockSchema.nullable(),
+  /** Set when the token has a feed but it could not be read just now (feed is then null). */
+  feedError: z.string().optional(),
 });
 export type StockListItem = z.infer<typeof stockListItemSchema>;
 

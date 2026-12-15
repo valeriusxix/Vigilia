@@ -130,10 +130,12 @@ describe("position risk", () => {
 });
 
 describe("flags", () => {
+  const gap = { sigmaHourly: 0.01, hoursToReopen: 40, kappa: 1, sigmaGap: 0.063, move95: 0.124, move95Pct: 12.4, band: "SEVERE" as const, observedGapSigma: null };
+  const frozen = { ...live, status: "FROZEN" as const, sessionOpen: false };
+
   it("flags a frozen feed and a position near liquidation", () => {
-    const gap = { sigmaHourly: 0.01, hoursToReopen: 40, kappa: 1, sigmaGap: 0.063, move95: 0.124, move95Pct: 12.4, band: "SEVERE" as const, observedGapSigma: null };
     const flags = computeFlags({
-      status: { ...live, status: "FROZEN", sessionOpen: false },
+      status: frozen,
       gap,
       position: { valueUsd: "1", shares: "1", distancePct: 10, liquidatableNow: false },
       lowHistory: false,
@@ -141,5 +143,18 @@ describe("flags", () => {
     });
     expect(flags.map((f) => f.code)).toEqual(["FEED_FROZEN", "NEAR_LIQUIDATION"]);
     expect(flags[0]!.text).toContain("Sunday 20:00 ET");
+  });
+
+  it("flags a position that can be liquidated now", () => {
+    const flags = computeFlags({ status: frozen, gap, position: { valueUsd: "1", shares: "1", distancePct: -5, liquidatableNow: true }, lowHistory: false });
+    expect(flags.map((f) => f.code)).toEqual(["FEED_FROZEN", "LIQUIDATABLE_NOW"]);
+  });
+
+  it("still flags a close liquidation price when volatility is unknown", () => {
+    const unknown = { ...gap, sigmaHourly: null, sigmaGap: null, move95: null, move95Pct: null, band: "UNKNOWN" as const };
+    const near = computeFlags({ status: live, gap: unknown, position: { valueUsd: "1", shares: "1", distancePct: 0.5, liquidatableNow: false }, lowHistory: true });
+    expect(near.map((f) => f.code)).toEqual(["LOW_HISTORY", "NEAR_LIQUIDATION"]);
+    const far = computeFlags({ status: live, gap: unknown, position: { valueUsd: "1", shares: "1", distancePct: 40, liquidatableNow: false }, lowHistory: true });
+    expect(far.map((f) => f.code)).toEqual(["LOW_HISTORY"]);
   });
 });

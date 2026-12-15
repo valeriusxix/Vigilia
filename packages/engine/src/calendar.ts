@@ -137,20 +137,24 @@ export function openRunEnd(now: Date, cal: Calendar): Date | null {
   throw new Error("open run longer than 30 days; check the calendar");
 }
 
+/**
+ * Start of the contiguous open run containing `now` (back-to-back trading days join up),
+ * or null if the session is closed now.
+ */
+export function openRunStart(now: Date, cal: Calendar): Date | null {
+  if (!isSessionOpen(now, cal)) return null;
+  let [y, m, d] = sessionDayFor(now, cal);
+  for (let i = 0; i < 30; i++) {
+    const [py, pm, pd] = addDays(y, m, d, -1);
+    if (!isTradingDay(py, pm, pd, cal)) return sessionOpenTime(y, m, d, cal);
+    [y, m, d] = [py, pm, pd];
+  }
+  throw new Error("open run longer than 30 days; check the calendar");
+}
+
 /** True if no closed time lies between a and b (a <= b) and both are inside an open session. */
 export function sameOpenRun(a: Date, b: Date, cal: Calendar): boolean {
   const end = openRunEnd(a, cal);
   if (end === null) return false;
   return b.getTime() < end.getTime() && isSessionOpen(b, cal);
-}
-
-/**
- * Where `now` sits in the US trading week, 0..1 from Sunday 00:00 local to Saturday 24:00
- * local. Drives the terminator arc on the armillary sphere (AGENT.md 7.1).
- */
-export function weekFraction(now: Date, cal: Calendar): number {
-  const p = localParts(now, cal.timezone);
-  const dow = new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay();
-  const seconds = dow * 86400 + p.hour * 3600 + p.minute * 60 + p.second;
-  return seconds / (7 * 86400);
 }

@@ -1,4 +1,4 @@
-import { isSessionOpen, nextSessionOpen } from "./calendar";
+import { isSessionOpen, nextSessionOpen, openRunStart } from "./calendar";
 import type { Calendar, FeedSnapshot, FeedStatusResult } from "./types";
 
 /**
@@ -6,8 +6,13 @@ import type { Calendar, FeedSnapshot, FeedStatusResult } from "./types";
  *   paused / corporate action              -> PAUSED
  *   sequencer down                          -> STALE
  *   session closed                          -> FROZEN (expected, markets asleep)
- *   age <= maxLiveAge                       -> LIVE
+ *   quiet for <= maxLiveAge                 -> LIVE
  *   otherwise                               -> STALE  (unexpected, warn loudly)
+ *
+ * "Quiet" is measured from the later of the last update and the start of the current open
+ * run. A feed that updates on a 0.5% deviation or a heartbeat legitimately holds Friday's
+ * value for a while after Sunday's reopen; that is not a broken feed until it has been quiet
+ * for maxLiveAge inside the open session.
  */
 export function computeFeedStatus(input: FeedSnapshot, calendar: Calendar, now: Date): FeedStatusResult {
   const nowSec = Math.floor(now.getTime() / 1000);
@@ -15,12 +20,15 @@ export function computeFeedStatus(input: FeedSnapshot, calendar: Calendar, now: 
   const sessionOpen = isSessionOpen(now, calendar);
   const next = sessionOpen ? null : nextSessionOpen(now, calendar);
   const sequencerDown = input.sequencerDown === true;
+  const runStart = sessionOpen ? openRunStart(now, calendar) : null;
+  const quietSince = runStart ? Math.max(input.updatedAt, Math.floor(runStart.getTime() / 1000)) : input.updatedAt;
+  const quietSeconds = Math.max(0, nowSec - quietSince);
 
   let status: FeedStatusResult["status"];
   if (input.paused) status = "PAUSED";
   else if (sequencerDown) status = "STALE";
   else if (!sessionOpen) status = "FROZEN";
-  else if (ageSeconds <= input.maxLiveAgeSeconds) status = "LIVE";
+  else if (quietSeconds <= input.maxLiveAgeSeconds) status = "LIVE";
   else status = "STALE";
 
   // When LIVE (or open but stale) the read covers the next hour (AGENT.md 6.4 step 4).
@@ -30,7 +38,8 @@ export function computeFeedStatus(input: FeedSnapshot, calendar: Calendar, now: 
     status,
     ageSeconds,
     sessionOpen,
-    nextExpectedLiveAt: status === "LIVE" ? null : next,
+    // A paused feed has no known resume time, so no reopen time is promised for it.
+    nextExpectedLiveAt: status === "LIVE" || status === "PAUSED" ? null : next,
     hoursToReopen,
     sequencerDown,
   };
