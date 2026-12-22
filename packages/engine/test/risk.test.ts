@@ -18,7 +18,7 @@ function zigzagRounds(n: number, startIso = "2026-12-08T14:00:00Z"): Round[] {
   return rounds;
 }
 
-const live: FeedStatusResult = { status: "LIVE", ageSeconds: 60, sessionOpen: true, nextExpectedLiveAt: null, hoursToReopen: 1, sequencerDown: false };
+const live: FeedStatusResult = { status: "LIVE", ageSeconds: 60, sessionOpen: true, nextExpectedLiveAt: null, hoursToReopen: 1, sequencerDown: false, awaitingFirstUpdate: false };
 
 describe("volatility", () => {
   it("estimates hourly sigma from in-session pairs", () => {

@@ -44,6 +44,8 @@ export interface FeedStatusResult {
   nextExpectedLiveAt: Date | null;
   hoursToReopen: number;
   sequencerDown: boolean;
+  /** Session open, but the feed has not updated since it reopened: the price is the old close. */
+  awaitingFirstUpdate: boolean;
 }
 
 export interface Round {

@@ -24,6 +24,7 @@ export const POSITION_LIMITS = {
   entryPrice: 1e9,
   debtUsd: 1e15,
   borrowAprPct: 1000,
+  minLiquidationLtv: 0.01,
 } as const;
 
 export const positionInputSchema = z
@@ -32,8 +33,10 @@ export const positionInputSchema = z
     amountTokens: boundedDecimal({ dp: 18, max: POSITION_LIMITS.amountTokens }),
     entryPrice: boundedDecimal({ dp: 8, max: POSITION_LIMITS.entryPrice }).optional(),
     debtUsd: boundedDecimal({ dp: 6, max: POSITION_LIMITS.debtUsd }).optional(),
+    // A tiny LTV puts the liquidation price near infinity, which fails after the paid work is done.
     liquidationLtv: decimalString
-      .refine((s) => Number(s) > 0 && Number(s) < 1, "must be between 0 and 1 (exclusive)")
+      .refine((s) => (s.split(".")[1] ?? "").length <= 4, "at most 4 decimal places")
+      .refine((s) => Number(s) >= POSITION_LIMITS.minLiquidationLtv && Number(s) < 1, "must be at least 0.01 and below 1")
       .optional(),
     borrowAprPct: boundedDecimal({ dp: 4, max: POSITION_LIMITS.borrowAprPct, minExclusive: false }).optional(),
   })

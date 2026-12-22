@@ -32,6 +32,11 @@ export function computeFlags(ctx: FlagContext): Flag[] {
       code: "FEED_FROZEN",
       text: `US markets are closed. This is the last reference price and it will not update${when}, while the token can still trade on Base.`,
     });
+  } else if (s.status === "STALE" && !s.sequencerDown && s.awaitingFirstUpdate) {
+    flags.push({
+      code: "FEED_STALE",
+      text: "Markets have reopened but the feed has not updated since. This is the last price from before the close, so do not treat it as tradable yet.",
+    });
   } else if (s.status === "STALE" && !s.sequencerDown) {
     flags.push({
       code: "FEED_STALE",

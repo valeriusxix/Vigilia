@@ -33,14 +33,33 @@ describe("feed status state machine", () => {
     expect(weekend.nextExpectedLiveAt).toBeNull();
   });
 
-  it("is LIVE just after the Sunday reopen while the feed still holds Friday's value", () => {
+  it("never calls Friday's price LIVE after the Sunday reopen, until the feed updates", () => {
     const friday = unix("2026-12-12T00:58:00Z");
     const opts = { ...base, maxLiveAgeSeconds: 90720, updatedAt: friday };
-    const r = computeFeedStatus(opts, calendar, at("2026-12-14T01:30:00Z")); // Sun 20:30 ET
+    const justAfter = computeFeedStatus(opts, calendar, at("2026-12-14T01:05:00Z")); // Sun 20:05 ET
+    expect(justAfter.status).toBe("STALE");
+    expect(justAfter.awaitingFirstUpdate).toBe(true);
+    expect(justAfter.ageSeconds).toBeGreaterThan(40 * 3600); // the real age is still reported
+    expect(computeFeedStatus(opts, calendar, at("2026-12-14T20:00:00Z")).status).toBe("STALE"); // Mon 15:00 ET, still no update
+    // The first update after the reopen makes it LIVE.
+    const updated = computeFeedStatus({ ...opts, updatedAt: unix("2026-12-14T01:20:00Z") }, calendar, at("2026-12-14T01:30:00Z"));
+    expect(updated.status).toBe("LIVE");
+    expect(updated.awaitingFirstUpdate).toBe(false);
+  });
+
+  it("never calls the pre-holiday price LIVE after a one-day midweek holiday", () => {
+    // 2026-11-26 (Thanksgiving, Thu) is a holiday: the Wed 20:00 ET boundary closes, Thu 20:00 ET reopens.
+    const wedEvening = unix("2026-11-26T00:50:00Z"); // Wed 19:50 ET
+    const opts = { ...base, maxLiveAgeSeconds: 90720, updatedAt: wedEvening };
+    const r = computeFeedStatus(opts, calendar, at("2026-11-27T01:30:00Z")); // Thu 20:30 ET, after the reopen
+    expect(r.status).toBe("STALE");
+    expect(r.awaitingFirstUpdate).toBe(true);
+  });
+
+  it("a midweek feed that last updated inside the same open run stays on the age rule", () => {
+    const r = computeFeedStatus({ ...base, maxLiveAgeSeconds: 90720, updatedAt: unix("2026-12-08T15:00:00Z") }, calendar, at("2026-12-09T14:00:00Z"));
     expect(r.status).toBe("LIVE");
-    expect(r.ageSeconds).toBeGreaterThan(40 * 3600); // the real age is still reported
-    // Quiet for longer than maxLiveAge inside the open session is STALE.
-    expect(computeFeedStatus(opts, calendar, at("2026-12-15T03:00:00Z")).status).toBe("STALE");
+    expect(r.awaitingFirstUpdate).toBe(false);
   });
 
   it("a down sequencer makes every feed STALE", () => {
