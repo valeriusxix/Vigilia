@@ -83,6 +83,6 @@ A security review of the repo listed 21 findings. The Dec 15 pass had closed one
 - **Price checks**: a check that couldn't run is said in the answer. Days when the exchanges close early (tomorrow is one) now freeze at 17:00 ET.
 - **Logs**: errors keep an address's host and drop the rest, since RPC keys live in the path. Failed paid calls are logged with their cause. Lines with `alert` need a person: uncollected payments, a full advisory day, ledger entries that wait, a ledger wallet running dry.
 - **Smaller**: no `@coinbase/x402` (about 55 packages, one with a known flaw), security headers on the site, one rate limit for all paid routes together, the demo spends test USDC only and at most $0.10 a call, and no key goes on a command line.
-- **Checks on every pull request**: tests (153) and types, contract tests (20), every page of the built site opened in Chrome under Vercel's headers, known flaws in packages, leaked keys.
+- **Checks on every pull request**: tests (155) and types, contract tests (20), every page of the built site opened in Chrome under Vercel's headers, known flaws in packages, leaked keys.
 
 **Waiting on Val**: redeploy the ledger with the owner key (README, "the ledger") for the contract's own checks to apply. Set a spend limit on the Claude key.
