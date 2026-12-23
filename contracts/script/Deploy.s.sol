@@ -14,8 +14,16 @@ import {VigiliaLedger} from "../src/VigiliaLedger.sol";
 /// Base Sepolia only until Val says otherwise (AGENT.md N8).
 contract Deploy is Script {
     function run() external returns (VigiliaLedger ledger) {
+        return _deploy(vm.envAddress("ATTESTER_ADDRESS"));
+    }
+
+    /// The same, with the attester given directly (used by the tests).
+    function deployFor(address attester) external returns (VigiliaLedger ledger) {
+        return _deploy(attester);
+    }
+
+    function _deploy(address attester) private returns (VigiliaLedger ledger) {
         require(block.chainid == 84532, "Deploy: Base Sepolia only (AGENT.md N8)");
-        address attester = vm.envAddress("ATTESTER_ADDRESS");
         require(attester != address(0), "Deploy: ATTESTER_ADDRESS is the zero address");
         require(attester != msg.sender, "Deploy: use a different key for the owner and the attester");
 
