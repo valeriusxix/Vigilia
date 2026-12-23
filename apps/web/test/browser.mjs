@@ -3,12 +3,12 @@
 // A policy that is too tight would leave visitors with a blank page and nothing in the build to show it.
 //
 //   VITE_API_URL=https://vigilia-api.up.railway.app pnpm --filter @vigilia/web build
-//   node apps/web/test/browser.mjs [folder for screenshots]
+//   node apps/web/test/browser.mjs
 //
 // No packages: it talks to an installed Chrome over its own debugging socket. The API is stood in
 // for by the answers below, so nothing here reaches the live service.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
@@ -16,7 +16,6 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dist = join(root, "dist");
-const shots = process.argv[2];
 const API = "https://vigilia-api.up.railway.app";
 const TOKEN = `0x${"11".repeat(20)}`;
 
@@ -163,22 +162,47 @@ async function until(check, ms = 15_000) {
   return false;
 }
 
+/** How much of the page the 3D canvas is responsible for: a picture with it, one without, and the difference. */
+async function sceneShare(p) {
+  const picture = async (visibility) => {
+    await p.evaluate(`document.querySelector("canvas").style.visibility = ${JSON.stringify(visibility)}`);
+    await sleep(300);
+    return (await p.send("Page.captureScreenshot", { format: "png" })).data;
+  };
+  await sleep(1_500); // time to load its fonts and draw
+  const shown = await picture("visible");
+  const hidden = await picture("hidden");
+  return p.evaluate(`(async () => {
+    const pixels = async (data) => {
+      const img = new Image();
+      img.src = "data:image/png;base64," + data;
+      await img.decode();
+      const c = new OffscreenCanvas(img.width, img.height).getContext("2d");
+      c.drawImage(img, 0, 0);
+      return c.getImageData(0, 0, img.width, img.height).data;
+    };
+    const [a, b] = await Promise.all([pixels("${shown}"), pixels("${hidden}")]);
+    let changed = 0;
+    for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) changed++;
+    return changed / (a.length / 4);
+  })()`);
+}
+
 async function checkPage(cdp, origin, page, n) {
   const p = await openPage(cdp, origin + page.path);
   const problems = [];
+  let note = "";
   if (!(await until(() => p.evaluate(`document.body.innerText.includes(${JSON.stringify(page.text)})`)))) problems.push(`"${page.text}" never showed`);
   if (page.canvas) {
     if (!(await until(() => p.evaluate(`document.querySelector("canvas")?.width > 0`)))) problems.push("the 3D scene never started");
-    await sleep(1_500); // time for the scene to load its fonts and draw
-  }
-  if (shots) {
-    const { data } = await p.send("Page.captureScreenshot", { format: "jpeg", quality: 70 });
-    writeFileSync(join(shots, `${n + 1}-${page.path.split(/[/?]/)[1] || "home"}.jpg`), Buffer.from(data, "base64"));
+    const share = await sceneShare(p);
+    note = ` (3D scene on ${Math.round(share * 100)}% of the page)`;
+    if (share < 0.01) problems.push(`the 3D scene stayed empty (it changes ${(share * 100).toFixed(2)}% of the page)`);
   }
   for (const b of await p.blocked()) problems.push(`blocked by the policy: ${b}`);
   problems.push(...p.errors);
   await p.close();
-  return { path: page.path, problems };
+  return { path: page.path, problems, note };
 }
 
 /** The policy has to be switched on for a clean run to mean anything. */
@@ -197,7 +221,6 @@ async function checkPolicyHolds(cdp, origin) {
   return { path: "the policy itself", problems };
 }
 
-if (shots) mkdirSync(shots, { recursive: true });
 await new Promise((r) => site.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${site.address().port}`;
 const chrome = openChrome();
@@ -205,8 +228,8 @@ let failed = false;
 try {
   const cdp = await connect(await chrome.socket);
   const results = await Promise.all([...PAGES.map((page, n) => checkPage(cdp, origin, page, n)), checkPolicyHolds(cdp, origin)]);
-  for (const { path, problems } of results) {
-    console.log(`${problems.length ? "✗" : "✓"} ${path}`);
+  for (const { path, problems, note = "" } of results) {
+    console.log(`${problems.length ? "✗" : "✓"} ${path}${note}`);
     for (const x of problems) console.log(`    ${x}`);
     failed ||= problems.length > 0;
   }
