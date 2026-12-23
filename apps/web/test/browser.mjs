@@ -166,7 +166,7 @@ async function until(check, ms = 15_000) {
 async function sceneShare(p) {
   const picture = async (visibility) => {
     await p.evaluate(`document.querySelector("canvas").style.visibility = ${JSON.stringify(visibility)}`);
-    await p.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+    await p.evaluate("new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); setTimeout(r, 1000); })");
     return (await p.send("Page.captureScreenshot", { format: "png" })).data;
   };
   const shown = await picture("visible");
