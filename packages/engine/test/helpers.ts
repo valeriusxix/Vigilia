@@ -5,6 +5,7 @@ export const calendar: Calendar = {
   timezone: calendarJson.timezone,
   sessionBoundary: calendarJson.sessionBoundary,
   holidays: calendarJson.holidays,
+  earlyCloses: calendarJson.earlyCloses,
 };
 
 export const at = (iso: string) => new Date(iso);

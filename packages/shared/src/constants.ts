@@ -19,6 +19,26 @@ export const ROUTES = {
 } as const;
 export type RouteName = keyof typeof ROUTES;
 
+/** The ledger always lives on Base Sepolia, whichever network payments settle on. */
+export const LEDGER_CHAIN_ID = CHAIN_IDS.baseSepolia;
+/**
+ * Every VigiliaLedger this project has written to, newest last. The site looks records up in
+ * these contracts only, so a redeploy adds a line here and older records keep verifying.
+ */
+export const KNOWN_LEDGERS = ["0xE3bb12f247054547F4EEe793C3Ce94DB7526135e"] as const satisfies readonly `0x${string}`[];
+
+/** Circle's USDC per payment network. A payment in any other token is refused by the site. */
+export const USDC = {
+  "eip155:8453": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "eip155:84532": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+} as const;
+
+/** How long a signed payment stays valid. Long enough for an advisory, short enough that a failed one soon expires. */
+export const PAYMENT_TIMEOUT_SECONDS = 120;
+
+/** Header that carries the secret which opens a stored answer. See `answerKeySchema`. */
+export const ANSWER_KEY_HEADER = "X-Answer-Key";
+
 export const FLAG_CODES = [
   "FEED_FROZEN",
   "FEED_STALE",

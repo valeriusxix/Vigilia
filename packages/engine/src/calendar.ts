@@ -9,6 +9,9 @@ import type { Calendar } from "./types";
  * "Sunday 20:00 ET to Friday 20:00 ET", and a full-day holiday closes the session that
  * would have ended at 20:00 ET on that day. This is an assumption to be confirmed by
  * scripts/calibrate-heartbeat.ts against real feed history.
+ *
+ * On an early-close day (the day after Thanksgiving, Christmas Eve) the session ends when late
+ * trading ends that day (17:00 ET), not at the boundary.
  */
 
 interface LocalParts {
@@ -70,12 +73,19 @@ function addDays(year: number, month: number, day: number, n: number): [number, 
   return [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()];
 }
 
-function parseBoundary(cal: Calendar): [number, number] {
-  const [h, m] = cal.sessionBoundary.split(":").map(Number);
-  if (h === undefined || m === undefined || Number.isNaN(h) || Number.isNaN(m)) {
-    throw new Error(`bad sessionBoundary "${cal.sessionBoundary}"`);
-  }
-  return [h, m];
+function parseTime(value: string, what: string): [number, number] {
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value);
+  if (!m) throw new Error(`bad ${what} "${value}"`);
+  return [Number(m[1]), Number(m[2])];
+}
+
+const parseBoundary = (cal: Calendar) => parseTime(cal.sessionBoundary, "sessionBoundary");
+
+/** The local time trading day D closes early, or null on an ordinary day. */
+function earlyClose(year: number, month: number, day: number, cal: Calendar): [number, number] | null {
+  const date = ymd(year, month, day);
+  const t = cal.earlyCloses?.[date];
+  return t === undefined ? null : parseTime(t, `early close for ${date}`);
 }
 
 /** Is civil date (in the calendar's zone) a US trading day? */
@@ -95,7 +105,8 @@ export function sessionDayFor(now: Date, cal: Calendar): [number, number, number
 
 export function isSessionOpen(now: Date, cal: Calendar): boolean {
   const [y, m, d] = sessionDayFor(now, cal);
-  return isTradingDay(y, m, d, cal);
+  if (!isTradingDay(y, m, d, cal)) return false;
+  return earlyClose(y, m, d, cal) === null || now.getTime() < sessionCloseTime(y, m, d, cal).getTime();
 }
 
 /** UTC instant at which trading day D's feed session opens: (D-1) at the boundary. */
@@ -105,9 +116,9 @@ export function sessionOpenTime(year: number, month: number, day: number, cal: C
   return zonedToUtc(py, pm, pd, bh, bm, cal.timezone);
 }
 
-/** UTC instant at which trading day D's feed session closes: D at the boundary. */
+/** UTC instant at which trading day D's feed session closes: D at the boundary, or at its early close. */
 export function sessionCloseTime(year: number, month: number, day: number, cal: Calendar): Date {
-  const [bh, bm] = parseBoundary(cal);
+  const [bh, bm] = earlyClose(year, month, day, cal) ?? parseBoundary(cal);
   return zonedToUtc(year, month, day, bh, bm, cal.timezone);
 }
 
@@ -131,7 +142,7 @@ export function openRunEnd(now: Date, cal: Calendar): Date | null {
   let [y, m, d] = sessionDayFor(now, cal);
   for (let i = 0; i < 30; i++) {
     const [ny, nm, nd] = addDays(y, m, d, 1);
-    if (!isTradingDay(ny, nm, nd, cal)) return sessionCloseTime(y, m, d, cal);
+    if (earlyClose(y, m, d, cal) || !isTradingDay(ny, nm, nd, cal)) return sessionCloseTime(y, m, d, cal);
     [y, m, d] = [ny, nm, nd];
   }
   throw new Error("open run longer than 30 days; check the calendar");
@@ -146,7 +157,7 @@ export function openRunStart(now: Date, cal: Calendar): Date | null {
   let [y, m, d] = sessionDayFor(now, cal);
   for (let i = 0; i < 30; i++) {
     const [py, pm, pd] = addDays(y, m, d, -1);
-    if (!isTradingDay(py, pm, pd, cal)) return sessionOpenTime(y, m, d, cal);
+    if (!isTradingDay(py, pm, pd, cal) || earlyClose(py, pm, pd, cal)) return sessionOpenTime(y, m, d, cal);
     [y, m, d] = [py, pm, pd];
   }
   throw new Error("open run longer than 30 days; check the calendar");

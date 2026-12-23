@@ -7,7 +7,10 @@ export const addressSchema = z
   .transform((s) => s.toLowerCase() as `0x${string}`);
 
 /** Plain decimal string, e.g. "12.5". No exponents, no signs. */
-const decimalString = z.string().regex(/^\d+(\.\d+)?$/, "must be a plain decimal string like \"12.5\"");
+const decimalString = z
+  .string()
+  .max(40, "at most 40 characters")
+  .regex(/^\d+(\.\d+)?$/, "must be a plain decimal string like \"12.5\"");
 
 /** A decimal string with at most `dp` decimal places and a value in [min, max] (`min` exclusive when `minExclusive`). */
 function boundedDecimal(opts: { dp: number; max: number; min?: number; minExclusive?: boolean }) {
@@ -18,19 +21,22 @@ function boundedDecimal(opts: { dp: number; max: number; min?: number; minExclus
     .refine((s) => Number(s) <= max, `must be at most ${max.toLocaleString("en-US")}`);
 }
 
-/** Upper bounds keep every number the engine returns in a sane range. */
+/** Bounds that keep every number the engine returns in a sane range (checked before any payment is asked for). */
 export const POSITION_LIMITS = {
-  amountTokens: 1e12,
+  minAmountTokens: 1e-6,
+  amountTokens: 1e9,
   entryPrice: 1e9,
-  debtUsd: 1e15,
+  debtUsd: 1e12,
   borrowAprPct: 1000,
   minLiquidationLtv: 0.01,
+  /** debtUsd / (amountTokens × liquidationLtv): past this the debt or the amount is a typing mistake. */
+  liquidationPrice: 1e9,
 } as const;
 
 export const positionInputSchema = z
   .object({
     token: addressSchema,
-    amountTokens: boundedDecimal({ dp: 18, max: POSITION_LIMITS.amountTokens }),
+    amountTokens: boundedDecimal({ dp: 18, min: POSITION_LIMITS.minAmountTokens, minExclusive: false, max: POSITION_LIMITS.amountTokens }),
     entryPrice: boundedDecimal({ dp: 8, max: POSITION_LIMITS.entryPrice }).optional(),
     debtUsd: boundedDecimal({ dp: 6, max: POSITION_LIMITS.debtUsd }).optional(),
     // A tiny LTV puts the liquidation price near infinity, which fails after the paid work is done.
@@ -44,6 +50,8 @@ export const positionInputSchema = z
   .superRefine((v, ctx) => {
     if (v.debtUsd !== undefined && v.liquidationLtv === undefined) {
       ctx.addIssue({ code: "custom", path: ["liquidationLtv"], message: "required when debtUsd is set" });
+    } else if (v.debtUsd !== undefined && Number(v.debtUsd) / (Number(v.amountTokens) * Number(v.liquidationLtv)) > POSITION_LIMITS.liquidationPrice) {
+      ctx.addIssue({ code: "custom", path: ["debtUsd"], message: "is too large for this many tokens; check both numbers" });
     }
   });
 export type PositionInput = z.infer<typeof positionInputSchema>;
@@ -97,19 +105,30 @@ export const advisorySchema = z.object({
 });
 export type Advisory = z.infer<typeof advisorySchema>;
 
+/**
+ * The secret that opens one stored answer. A client may send its own (32 random bytes as base64url
+ * or hex, new for every call); otherwise the API makes one. Only its SHA-256 is stored.
+ */
+export const answerKeySchema = z.string().regex(/^[A-Za-z0-9_-]{32,128}$/, "must be 32 to 128 letters, digits, - or _, random and new for each call");
+
 export const attestationRefSchema = z.object({
   requestId: z.string(),
   responseHash: z.string(),
-  status: z.enum(["pending", "confirmed", "failed"]),
+  /** "off": this server is not writing to the ledger right now. */
+  status: z.enum(["pending", "confirmed", "failed", "off"]),
   chainId: z.number(),
   txHash: z.string().optional(),
   blockNumber: z.number().optional(),
+  /** Opens this answer again (GET /v1/answer). Not part of the hash and never on the ledger: keep it private. */
+  answerKey: z.string().optional(),
 });
 
 export const tokenRefSchema = z.object({ address: z.string(), ticker: z.string(), name: z.string() });
 
 export const quoteResponseSchema = z.object({
   requestId: z.string(),
+  /** 32 random bytes, hashed with the answer, so nobody can work out an answer by guessing at its public hash. */
+  salt: z.string(),
   product: z.string(),
   asOf: z.string(),
   token: tokenRefSchema,
@@ -138,6 +157,8 @@ export const stockListItemSchema = z.object({
   feed: feedBlockSchema.nullable(),
   /** Set when the token has a feed but it could not be read just now (feed is then null). */
   feedError: z.string().optional(),
+  /** Set when one of the price checks could not run, so the status is less certain than usual. */
+  warnings: z.array(z.string()).optional(),
 });
 export type StockListItem = z.infer<typeof stockListItemSchema>;
 
