@@ -1,5 +1,6 @@
 import type { Round } from "@vigilia/engine";
 import { BaseError, ContractFunctionRevertedError, type PublicClient } from "viem";
+import { safeError } from "../safeError";
 import { aggregatorV3Abi, b20Abi } from "./abis";
 
 export interface LatestRound extends Round {
@@ -71,7 +72,7 @@ export async function walkBack(
 
 export class RoundHistoryError extends Error {
   constructor(feed: string, cause: unknown) {
-    super(`could not read round history for ${feed}: ${cause instanceof Error ? cause.message.split("\n")[0] : String(cause)}`);
+    super(`could not read round history for ${feed}: ${safeError(cause)}`);
     this.name = "RoundHistoryError";
   }
 }

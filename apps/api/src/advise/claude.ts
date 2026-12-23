@@ -3,6 +3,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { Advisory, RiskResponse } from "@vigilia/shared";
 import { z } from "zod";
+import { safeError } from "../safeError";
+import { unknownFigures } from "./numbers";
 import { ADVISE_SYSTEM_PROMPT, ADVISORY_JSON_SCHEMA } from "./prompt";
 
 export class AdvisoryError extends Error {}
@@ -53,8 +55,8 @@ export class ClaudeAdvisor implements Advisor {
   }
 
   async advise(risk: RiskResponse): Promise<Advisory> {
-    // The model sees engine output only; the request id and disclaimer add nothing.
-    const { requestId: _r, disclaimer: _d, attestation: _a, ...input } = risk;
+    // The model sees engine output only; the request id, the salt and the disclaimer add nothing.
+    const { requestId: _r, salt: _s, disclaimer: _d, attestation: _a, ...input } = risk;
 
     let response: Anthropic.Beta.BetaMessage;
     try {
@@ -68,8 +70,8 @@ export class ClaudeAdvisor implements Advisor {
         messages: [{ role: "user", content: JSON.stringify(input) }],
       });
     } catch (err) {
-      if (err instanceof Anthropic.APIError) throw new AdvisoryError(`Claude API error ${err.status ?? ""}: ${err.message}`);
-      throw new AdvisoryError(`Claude request failed: ${String(err)}`);
+      if (err instanceof Anthropic.APIError) throw new AdvisoryError(`Claude API error ${err.status ?? ""}: ${safeError(err)}`);
+      throw new AdvisoryError(`Claude request failed: ${safeError(err)}`);
     }
 
     if (response.stop_reason === "refusal") {
@@ -88,12 +90,15 @@ export class ClaudeAdvisor implements Advisor {
     const checked = modelOutputSchema.safeParse(json);
     if (!checked.success) throw new AdvisoryError(`Claude's reply did not match the advisory schema: ${checked.error.issues[0]?.message ?? "invalid"}`);
     const parsed = checked.data;
-    return {
+    const advisory = {
       headline: clamp(parsed.headline, 90),
       summary: clamp(parsed.summary, 400),
       watchItems: parsed.watchItems.slice(0, 3).map((w) => clamp(w, 120)),
       whatWouldChangeThis: clamp(parsed.whatWouldChangeThis, 200),
-      model: response.model,
     };
+    // N10, on the text as it will be sold (after cutting to length).
+    const unknown = unknownFigures(advisory, risk);
+    if (unknown.length > 0) throw new AdvisoryError(`the advisory has figures the engine did not produce: ${unknown.slice(0, 5).join(", ")}`);
+    return { ...advisory, model: response.model };
   }
 }

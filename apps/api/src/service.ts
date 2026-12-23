@@ -1,5 +1,6 @@
 // Turns market snapshots into API responses with the pure engine. No I/O here.
 import {
+  assertFinite,
   computeFeedStatus,
   computeFlags,
   computeGapRisk,
@@ -14,6 +15,7 @@ import {
   type Quote,
 } from "@vigilia/engine";
 import { DISCLAIMER, PRODUCT_NAME, type FeedBlock, type PositionInput, type QuoteResponse, type RiskResponse, type StockListItem } from "@vigilia/shared";
+import { newSalt } from "./answers";
 import type { MarketCalendarFile } from "./config";
 import type { MarketSnapshot, TokenInfo } from "./market";
 
@@ -57,7 +59,14 @@ const publicGap = (g: GapRisk) => ({
 
 export function stockItem(s: Omit<MarketSnapshot, "rounds">, cal: MarketCalendarFile, now: Date): StockListItem {
   const status = computeFeedStatus({ ...s, maxLiveAgeSeconds: s.maxLiveAgeSeconds }, cal, now);
-  return { address: s.token.address, ticker: s.token.ticker, name: s.token.name, multiplier: multiplierString(s.multiplierWad), feed: feedBlock(s, status) };
+  return {
+    address: s.token.address,
+    ticker: s.token.ticker,
+    name: s.token.name,
+    multiplier: multiplierString(s.multiplierWad),
+    feed: feedBlock(s, status),
+    ...(s.checksMissed.length ? { warnings: s.checksMissed } : {}),
+  };
 }
 
 export const stockItemWithoutFeed = (t: TokenInfo): StockListItem => ({ address: t.address, ticker: t.ticker, name: t.name, multiplier: "", feed: null });
@@ -82,6 +91,7 @@ function buildBase(requestId: string, s: MarketSnapshot, cal: MarketCalendarFile
     lowHistory: vol.sigmaHourly === null,
     base: {
       requestId,
+      salt: newSalt(),
       product: PRODUCT_NAME,
       asOf: iso(now),
       token: { address: s.token.address, ticker: s.token.ticker, name: s.token.name },
@@ -89,7 +99,7 @@ function buildBase(requestId: string, s: MarketSnapshot, cal: MarketCalendarFile
       multiplier: multiplierString(s.multiplierWad),
       sharePrice: sharePriceString(quote),
       gapRisk: publicGap(gap),
-      warnings: vol.warnings,
+      warnings: [...s.checksMissed, ...vol.warnings],
       disclaimer: DISCLAIMER,
     },
   };
@@ -104,7 +114,10 @@ export function buildQuote(requestId: string, s: MarketSnapshot, cal: MarketCale
     lowHistory: b.lowHistory,
     reopenLabel: reopenLabel(b.status.nextExpectedLiveAt, cal.timezone),
   });
-  return { ...b.base, flags };
+  const { warnings, disclaimer, ...head } = b.base;
+  const out = { ...head, flags, warnings, disclaimer };
+  assertFinite({ feed: out.feed, sharePrice: out.sharePrice, gapRisk: out.gapRisk });
+  return out;
 }
 
 export function buildRisk(requestId: string, s: MarketSnapshot, pos: PositionInput, cal: MarketCalendarFile, now: Date): RiskResponse {
@@ -120,5 +133,8 @@ export function buildRisk(requestId: string, s: MarketSnapshot, pos: PositionInp
   });
   // Field order follows AGENT.md 9.1 so the JSON reads top-down.
   const { warnings, disclaimer, ...head } = b.base;
-  return { ...head, position, flags, warnings, disclaimer };
+  const out = { ...head, position, flags, warnings, disclaimer };
+  // Checked here, before the advisory is bought and before anything is hashed or charged for.
+  assertFinite({ feed: out.feed, sharePrice: out.sharePrice, gapRisk: out.gapRisk, position: out.position });
+  return out;
 }

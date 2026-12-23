@@ -6,16 +6,14 @@ import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app";
-import { buildPaymentMiddleware } from "../src/x402";
-import { baseDeps, fakeFacilitator, PAY_TO, TOKEN } from "./fixtures";
+import { baseDeps, fakeFacilitator, paidBy, TOKEN } from "./fixtures";
 
 const facilitator = fakeFacilitator();
 let base = "";
 let close: () => void = () => {};
 
 beforeAll(async () => {
-  const payment = buildPaymentMiddleware({ network: "eip155:84532", payTo: PAY_TO, facilitator });
-  const server = createApp(baseDeps({ payment })).listen(0);
+  const server = createApp(baseDeps({ payment: paidBy(facilitator) })).listen(0);
   await new Promise((r) => server.once("listening", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   close = () => server.close();
@@ -25,7 +23,7 @@ afterAll(() => close());
 describe("x402 end to end", () => {
   it("a wallet pays for a risk check and gets the answer", async () => {
     const account = privateKeyToAccount(generatePrivateKey());
-    const pay = wrapFetchWithPayment(fetch, new x402Client().register("eip155:*", new ExactEvmScheme(account)));
+    const pay = wrapFetchWithPayment(fetch, new x402Client().register("eip155:84532", new ExactEvmScheme(account)));
     const res = await pay(`${base}/v1/risk`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },

@@ -7,6 +7,7 @@ import type { Logger } from "pino";
 import { BaseStocksApi, isPricePaused, type BaseToken } from "./chain/baseApi";
 import { readLatest, readMultiplier, readSequencerDown, walkBack } from "./chain/feeds";
 import type { FeedsFile, LivenessConfig } from "./config";
+import { safeError } from "./safeError";
 
 export interface TokenInfo {
   address: `0x${string}`;
@@ -26,7 +27,23 @@ export interface MarketSnapshot {
   paused: boolean;
   sequencerDown: boolean;
   maxLiveAgeSeconds: number;
+  /** Checks that could not run for this reading, in words the customer sees with the answer. */
+  checksMissed: string[];
   rounds: Round[];
+}
+
+/** Base's list is refreshed every 5 minutes; older than this, its pause flags may be out of date. */
+const LIST_AGE_WARN_SECONDS = 15 * 60;
+
+/** A check that is off, or could not run, is said out loud: silence would read as "all fine". */
+export function missedChecks(c: { pauseKnown: boolean; multiplierOnchain: boolean; sequencerChecked: boolean; listAgeSeconds: number }): string[] {
+  const out: string[] = [];
+  if (!c.pauseKnown) out.push("Base's token list did not say whether this token is paused, so a pause would not show here.");
+  else if (c.listAgeSeconds > LIST_AGE_WARN_SECONDS)
+    out.push(`Base's token list could not be refreshed for ${Math.round(c.listAgeSeconds / 60)} minutes, so a new pause may not show here yet.`);
+  if (!c.multiplierOnchain) out.push("The share multiplier could not be read onchain. This answer uses the one Base's API lists, and a scheduled change would not show here.");
+  if (!c.sequencerChecked) out.push("Whether Base's sequencer was up could not be checked, so an outage would not show here.");
+  return out;
 }
 
 export class UnknownTokenError extends Error {}
@@ -87,7 +104,7 @@ export class LiveMarket implements MarketData {
       this.feedMap = new Map(rows.map((r) => [r.token, r.feed]));
       this.feedMapLoadedAt = Date.now();
     } catch (err) {
-      this.opts.log.warn({ err: String(err) }, "could not load nav-feeds; tokens will have no feed");
+      this.opts.log.warn({ err: safeError(err) }, "could not load nav-feeds; tokens will have no feed");
     }
     return this.feedMap;
   }
@@ -127,7 +144,7 @@ export class LiveMarket implements MarketData {
     const [latest, mult, seq] = await Promise.all([
       readLatest(this.client, feed),
       readMultiplier(this.client, address, nowSec).catch((err) => {
-        this.opts.log.warn({ token: t.ticker, err: String(err) }, "B20 multiplier read failed; using the Base API value");
+        this.opts.log.warn({ token: t.ticker, err: safeError(err) }, "B20 multiplier read failed; using the Base API value");
         return null;
       }),
       this.opts.feeds.sequencerUptimeFeed ? readSequencerDown(this.client, this.opts.feeds.sequencerUptimeFeed, nowSec) : Promise.resolve(false),
@@ -144,8 +161,14 @@ export class LiveMarket implements MarketData {
       updatedAt: latest.updatedAt,
       multiplierWad,
       multiplierChangeScheduled: mult?.changeScheduled ?? false,
-      paused: isPricePaused(t.pausedFeatures),
+      paused: isPricePaused(t.pausedFeatures ?? []),
       sequencerDown: seq,
+      checksMissed: missedChecks({
+        pauseKnown: t.pausedFeatures !== null,
+        multiplierOnchain: mult !== null,
+        sequencerChecked: this.opts.feeds.sequencerUptimeFeed !== null,
+        listAgeSeconds: this.api.listAgeSeconds(),
+      }),
       // calibrate writes these keyed by token address; ticker keys still work if set by hand
       maxLiveAgeSeconds: live.maxLiveAgeSeconds[address.toLowerCase()] ?? live.maxLiveAgeSeconds[t.ticker] ?? live.defaultMaxLiveAgeSeconds,
     };

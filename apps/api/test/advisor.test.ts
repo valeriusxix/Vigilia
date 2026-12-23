@@ -1,8 +1,9 @@
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { RiskResponse } from "@vigilia/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ClaudeAdvisor } from "../src/advise/claude";
+import { buildRisk } from "../src/service";
+import { baseDeps, NOW, TOKEN } from "./fixtures";
 
 // A stand-in for an Anthropic-compatible gateway (such as Orbio): records what it receives.
 let seen: { path?: string; headers?: IncomingHttpHeaders; body?: Record<string, unknown> } = {};
@@ -41,7 +42,9 @@ afterAll(() => new Promise<void>((r) => server.close(() => r())));
 describe("ClaudeAdvisor through a gateway", () => {
   it("sends a bearer token to the gateway's base URL and leaves out the Anthropic-only beta", async () => {
     const advisor = new ClaudeAdvisor({ authToken: "sk-test-token", baseURL: base }, "claude-opus-5-5");
-    const out = await advisor.advise({ requestId: "r1", disclaimer: "d" } as unknown as RiskResponse);
+    const d = baseDeps();
+    const risk = buildRisk("r1", await d.market.snapshot(TOKEN, NOW.getTime() / 1000), { token: TOKEN, amountTokens: "10" }, d.calendar, NOW);
+    const out = await advisor.advise(risk);
 
     expect(out.headline).toBe("Feed is live");
     expect(seen.path).toBe("/api/v1/messages");
@@ -50,5 +53,8 @@ describe("ClaudeAdvisor through a gateway", () => {
     expect(String(seen.headers?.["anthropic-beta"] ?? "")).not.toContain("server-side-fallback");
     expect(seen.body?.fallbacks).toBeUndefined();
     expect(seen.body?.model).toBe("claude-opus-5-5");
+    // What would name this one answer stays out of the prompt.
+    expect(JSON.stringify(seen.body)).not.toContain(risk.salt);
+    expect(JSON.stringify(seen.body)).not.toContain('\\"requestId\\"');
   });
 });

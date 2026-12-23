@@ -1,28 +1,14 @@
-import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import { decodePaymentRequiredHeader } from "@x402/core/http";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { adviseResponseSchema, quoteResponseSchema, riskResponseSchema } from "@vigilia/shared";
 import { AdvisoryError } from "../src/advise/claude";
 import { createApp } from "../src/app";
-import { buildPaymentMiddleware } from "../src/x402";
-import { baseDeps, fakeFacilitator, fakeMarket, NOW, PAY_TO, PAYER, TOKEN, WEEKEND } from "./fixtures";
+import { baseDeps, fakeFacilitator, fakeMarket, NOW, PAY_TO, paidBy, PAYER, payFor, TOKEN, WEEKEND } from "./fixtures";
 
-/** Turn a 402 into a paid retry header, the way a client would. */
-function payFor(res: request.Response): string {
-  const required = decodePaymentRequiredHeader(res.headers["payment-required"] as string);
-  const accepted = required.accepts[0]!;
-  return encodePaymentSignatureHeader({
-    x402Version: 2,
-    accepted,
-    resource: required.resource,
-    payload: { signature: `0x${"11".repeat(65)}`, authorization: { from: PAYER, to: accepted.payTo, value: accepted.amount, validAfter: "0", validBefore: "9999999999", nonce: `0x${"22".repeat(32)}` } },
-  } as never);
-}
-
-function paidApp(over: Parameters<typeof baseDeps>[0] = {}) {
+function paidApp(over: Parameters<typeof baseDeps>[0] = {}, desk: Parameters<typeof baseDeps>[1] = {}) {
   const facilitator = fakeFacilitator();
-  const payment = buildPaymentMiddleware({ network: "eip155:84532", payTo: PAY_TO, facilitator, syncOnStart: true });
-  const deps = baseDeps({ payment, ...over });
+  const deps = baseDeps({ payment: paidBy(facilitator), ...over }, desk);
   return { app: createApp(deps), facilitator, deps };
 }
 
@@ -65,25 +51,22 @@ describe("x402", () => {
   });
 
   it("settles a good paid quote, records it and queues the attestation", async () => {
-    const { app, facilitator, deps } = paidApp();
+    const { app, facilitator } = paidApp();
     const first = await request(app).get(`/v1/quote?token=${TOKEN}`).set("accept", "application/json").expect(402);
     const res = await request(app).get(`/v1/quote?token=${TOKEN}`).set("accept", "application/json").set("PAYMENT-SIGNATURE", payFor(first)).expect(200);
     expect(quoteResponseSchema.safeParse(res.body).success).toBe(true);
-    expect(res.body.attestation.status).toBe("pending");
+    expect(res.body.attestation.status).toBe("off"); // no ledger writer in this test, so none is promised
     expect(facilitator.settled).toBe(1);
-    await new Promise((r) => setTimeout(r, 20));
     const stats = await request(app).get("/v1/stats").expect(200);
     expect(stats.body.totals.external.calls).toBe(1);
     const att = await request(app).get(`/v1/attestations/${res.body.requestId}`).expect(200);
     expect(att.body.responseHash).toBe(res.body.attestation.responseHash);
-    void deps;
   });
 
   it("counts our own wallets apart from external payers (N12)", async () => {
-    const { app } = paidApp({ ownWallets: new Set([PAYER]) });
+    const { app } = paidApp({}, { ownWallets: new Set([PAYER]) });
     const first = await request(app).get(`/v1/quote?token=${TOKEN}`).set("accept", "application/json").expect(402);
     await request(app).get(`/v1/quote?token=${TOKEN}`).set("accept", "application/json").set("PAYMENT-SIGNATURE", payFor(first)).expect(200);
-    await new Promise((r) => setTimeout(r, 20));
     const stats = await request(app).get("/v1/stats").expect(200);
     expect(stats.body.totals.external.calls).toBe(0);
     expect(stats.body.totals.own.calls).toBe(1);

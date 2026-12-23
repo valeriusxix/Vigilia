@@ -1,10 +1,15 @@
+import { Writable } from "node:stream";
 import type { Round } from "@vigilia/engine";
+import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { FacilitatorClient } from "@x402/core/server";
-import { pino } from "pino";
+import { pino, type Logger } from "pino";
+import type request from "supertest";
 import type { Advisor } from "../src/advise/claude";
 import type { AppDeps } from "../src/app";
 import { loadCalendar } from "../src/config";
 import { openDb } from "../src/db";
+import { PaymentDesk, type DeskOptions } from "../src/payments";
+import type { PaymentOptions } from "../src/x402";
 import { UnknownTokenError, type MarketData, type MarketSnapshot, type TokenInfo } from "../src/market";
 
 export const TOKEN = "0x1111111111111111111111111111111111111111" as const;
@@ -43,6 +48,7 @@ export function fakeMarket(opts: { at: Date; failWith?: Error } = { at: NOW }): 
     multiplierChangeScheduled: false,
     paused: false,
     sequencerDown: false,
+    checksMissed: [],
     maxLiveAgeSeconds: 90720,
   };
   return {
@@ -66,23 +72,55 @@ export function fakeMarket(opts: { at: Date; failWith?: Error } = { at: NOW }): 
   };
 }
 
+type Settle = FacilitatorClient["settle"];
+export type FakeFacilitator = FacilitatorClient & { settled: number; verified: number };
+
 /** A facilitator that approves everything and counts settlements, so N9 can be checked. */
-export function fakeFacilitator(): FacilitatorClient & { settled: number; verified: number } {
+export function fakeFacilitator(over: { payer?: string; settle?: Settle } = {}): FakeFacilitator {
   return {
     settled: 0,
     verified: 0,
     async getSupported() {
       return { kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:84532" }], extensions: [], signers: {} };
     },
-    async verify() {
+    async verify(payload) {
       this.verified++;
-      return { isValid: true, payer: PAYER };
+      const from = (payload.payload as { authorization?: { from?: string } }).authorization?.from;
+      return { isValid: true, payer: over.payer ?? from ?? PAYER };
     },
-    async settle(_payload, reqs) {
+    async settle(payload, reqs) {
       this.settled++;
-      return { success: true, payer: PAYER, transaction: `0x${"ab".repeat(32)}`, network: reqs.network, amount: reqs.amount };
+      if (over.settle) return over.settle(payload, reqs);
+      const from = (payload.payload as { authorization?: { from?: string } }).authorization?.from;
+      return { success: true, payer: from ?? PAYER, transaction: `0x${"ab".repeat(32)}`, network: reqs.network, amount: reqs.amount };
     },
-  } as FacilitatorClient & { settled: number; verified: number };
+  } as FakeFacilitator;
+}
+
+let nonces = 0;
+/** A fresh 32-byte nonce for each signed payment. */
+export const newNonce = () => `0x${(++nonces).toString(16).padStart(64, "0")}`;
+
+/** Turn a 402 into a paid retry header, the way a client would. Each call signs a new payment unless told otherwise. */
+export function payFor(res: request.Response, o: { nonce?: string; from?: string; signature?: string; validBefore?: number } = {}): string {
+  const required = decodePaymentRequiredHeader(res.headers["payment-required"] as string);
+  const accepted = required.accepts[0]!;
+  return encodePaymentSignatureHeader({
+    x402Version: 2,
+    accepted,
+    resource: required.resource,
+    payload: {
+      signature: o.signature ?? `0x${"11".repeat(65)}`,
+      authorization: {
+        from: o.from ?? PAYER,
+        to: accepted.payTo,
+        value: accepted.amount,
+        validAfter: "0",
+        validBefore: String(o.validBefore ?? Math.floor(Date.now() / 1000) + accepted.maxTimeoutSeconds),
+        nonce: o.nonce ?? newNonce(),
+      },
+    },
+  } as never);
 }
 
 export const okAdvisor: Advisor = {
@@ -97,18 +135,34 @@ export const okAdvisor: Advisor = {
   },
 };
 
-export function baseDeps(over: Partial<AppDeps> = {}): AppDeps {
+/** A logger whose lines can be read back. */
+export function captureLog(): { log: Logger; lines: Record<string, unknown>[]; text: () => string } {
+  const lines: Record<string, unknown>[] = [];
+  const stream = new Writable({
+    write(chunk, _enc, done) {
+      lines.push(JSON.parse(String(chunk)) as Record<string, unknown>);
+      done();
+    },
+  });
+  return { log: pino({ level: "debug" }, stream), lines, text: () => JSON.stringify(lines) };
+}
+
+export const paidBy = (facilitator: FacilitatorClient): PaymentOptions => ({ network: "eip155:84532", payTo: PAY_TO, facilitator, syncOnStart: true });
+
+export function baseDeps(over: Partial<AppDeps> = {}, desk: Partial<DeskOptions> = {}): AppDeps {
+  const db = over.db ?? openDb(":memory:");
+  const log = over.log ?? pino({ level: "silent" });
   return {
     market: fakeMarket(),
     calendar: loadCalendar(),
-    db: openDb(":memory:"),
-    attester: { nudge() {}, async balanceEth() { return null; }, enabled: false },
+    db,
+    attester: { nudge() {}, async balanceEth() { return null; }, enabled: false, backlog: () => 0 },
     advisor: okAdvisor,
     payment: null,
-    log: pino({ level: "silent" }),
+    desk: new PaymentDesk(db, { log, ownWallets: new Set(), advisoryDailyLimit: 100, advisoryDailyLimitPerPayer: 20, ...desk }),
+    log,
     network: "eip155:84532",
     ledgerAddress: null,
-    ownWallets: new Set(),
     corsOrigins: ["http://localhost:5173"],
     version: "test",
     now: () => NOW,

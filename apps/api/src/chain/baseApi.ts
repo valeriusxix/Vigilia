@@ -1,6 +1,7 @@
 // Base Tokenized Stocks API (public, no key). Reference data only: nav_price is not a live bid/ask.
 import { WAD } from "@vigilia/shared";
 import type { Logger } from "pino";
+import { safeError } from "../safeError";
 
 export interface BaseToken {
   address: `0x${string}`;
@@ -11,7 +12,8 @@ export interface BaseToken {
   name: string;
   decimals: number;
   multiplierWad: bigint | null;
-  pausedFeatures: string[];
+  /** null when the API left the field out: then nobody knows whether the token is paused. */
+  pausedFeatures: string[] | null;
 }
 
 export interface NavFeed {
@@ -131,7 +133,7 @@ export class BaseStocksApi {
       .catch((err: unknown) => {
         const cache = this.listCache;
         if (cache && Date.now() - cache.at < MAX_STALE_MS) {
-          this.log.warn({ err: String(err), ageSeconds: Math.round((Date.now() - cache.at) / 1000) }, "Base token list refresh failed; serving the last good list");
+          this.log.warn({ err: safeError(err), ageSeconds: Math.round((Date.now() - cache.at) / 1000) }, "Base token list refresh failed; serving the last good list");
           return cache.tokens;
         }
         throw err;
@@ -140,6 +142,11 @@ export class BaseStocksApi {
         this.listInFlight = null;
       });
     return this.listInFlight;
+  }
+
+  /** How old the list being served is. It should never pass a few minutes while Base's API is up. */
+  listAgeSeconds(): number {
+    return this.listCache ? Math.round((Date.now() - this.listCache.at) / 1000) : 0;
   }
 
   private async fetchList(): Promise<BaseToken[]> {
@@ -151,7 +158,7 @@ export class BaseStocksApi {
     for (const r of rows) {
       const address = r.contract_address ?? r.address;
       if (!isAddress(address)) continue;
-      const paused = Array.isArray(r.paused_features) ? r.paused_features.filter((x): x is string => typeof x === "string") : [];
+      const paused = Array.isArray(r.paused_features) ? r.paused_features.filter((x): x is string => typeof x === "string") : null;
       const symbol = String(r.symbol ?? r.ticker ?? "");
       const decimals = Number(r.decimals ?? 18);
       tokens.push({

@@ -9,7 +9,7 @@
 //   - maxLiveAge = 3 x median gap, clamped to the calendar's [minSeconds, maxSeconds] (for reference)
 //   - any update that landed while the calendar says the session is closed (the model is wrong there)
 //   - the last update before each close and the first after each reopen, in New York time
-import "dotenv/config";
+import "../apps/api/src/loadEnvFile";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

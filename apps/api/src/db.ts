@@ -48,8 +48,59 @@ export function openDb(path: string): Db {
     );
     CREATE INDEX IF NOT EXISTS attestations_state ON attestations(state, next_attempt_at);
     CREATE INDEX IF NOT EXISTS attestations_created ON attestations(created_at DESC);
+    CREATE TABLE IF NOT EXISTS payments (
+      payment_key TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      route TEXT NOT NULL,
+      payer TEXT,
+      nonce TEXT,
+      asset TEXT,
+      network TEXT NOT NULL,
+      amount_atomic TEXT,
+      valid_before INTEGER,
+      state TEXT NOT NULL,
+      tries INTEGER NOT NULL DEFAULT 0,
+      settlement TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS payments_payer ON payments(payer, state, updated_at);
+    CREATE INDEX IF NOT EXISTS payments_state ON payments(state, updated_at);
+    CREATE TABLE IF NOT EXISTS advisor_calls (
+      request_id TEXT PRIMARY KEY,
+      payer TEXT,
+      state TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS advisor_calls_created ON advisor_calls(created_at);
+    CREATE INDEX IF NOT EXISTS advisor_calls_payer ON advisor_calls(payer, created_at);
   `);
+  migrate(db);
   return db;
+}
+
+/** Columns added after the first release. Existing rows keep working: a NULL means "from before". */
+function migrate(db: Db): void {
+  const columns = new Set((db.prepare(`PRAGMA table_info(attestations)`).all() as { name: string }[]).map((c) => c.name));
+  if (!columns.has("answer_key_hash")) db.exec(`ALTER TABLE attestations ADD COLUMN answer_key_hash TEXT`);
+  if (!columns.has("ledger")) db.exec(`ALTER TABLE attestations ADD COLUMN ledger TEXT`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS attestations_answer_key ON attestations(answer_key_hash) WHERE answer_key_hash IS NOT NULL`);
+  db.exec(`CREATE INDEX IF NOT EXISTS attestations_id_hash ON attestations(request_id_hash)`);
+  // Earlier versions stored raw error text, which can hold an RPC address with a key in it.
+  db.exec(`UPDATE attestations SET last_error = NULL WHERE last_error LIKE '%://%'`);
+}
+
+/** Run `fn` as one unit: everything it writes is kept, or nothing is. */
+export function transaction<T>(db: Db, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const out = fn();
+    db.exec("COMMIT");
+    return out;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 export interface CallRow {
@@ -79,12 +130,13 @@ export interface RouteStats {
 }
 
 /**
- * N12: revenue split into external payers and Val's own wallets. Only calls with a settled payer
- * count: a row without one has no proof that money moved.
+ * N12: revenue split into external payers and Val's own wallets. Only calls with a payer and a
+ * settlement transaction count: a row without both has no proof that money moved.
  */
 export function stats(db: Db): { routes: RouteStats[]; totals: { external: { calls: number; revenueUsd: number }; own: { calls: number; revenueUsd: number } } } {
   const rows = db
-    .prepare(`SELECT route, is_own AS isOwn, COUNT(*) AS calls, COALESCE(SUM(amount_usd), 0) AS revenue FROM calls WHERE payer IS NOT NULL GROUP BY route, is_own`)
+    .prepare(`SELECT route, is_own AS isOwn, COUNT(*) AS calls, COALESCE(SUM(amount_usd), 0) AS revenue FROM calls
+       WHERE payer IS NOT NULL AND settlement IS NOT NULL AND settlement <> '' GROUP BY route, is_own`)
     .all() as { route: string; isOwn: number; calls: number; revenue: number }[];
   const byRoute = new Map<string, RouteStats>();
   const totals = { external: { calls: 0, revenueUsd: 0 }, own: { calls: 0, revenueUsd: 0 } };

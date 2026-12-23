@@ -1,52 +1,44 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import type { RiskResponse } from "@vigilia/shared";
 import { AdvisoryError, ClaudeAdvisor } from "../src/advise/claude";
 import { createApp } from "../src/app";
 import { calendarCoversThrough } from "../src/config";
 import { recordCall, stats } from "../src/db";
 import { reopenLabel } from "../src/service";
-import { buildPaymentMiddleware } from "../src/x402";
-import { baseDeps, fakeFacilitator, fakeMarket, PAY_TO, PAYER, TOKEN } from "./fixtures";
+import { buildRisk } from "../src/service";
+import { baseDeps, fakeFacilitator, fakeMarket, NOW, paidBy, PAYER, payFor, TOKEN } from "./fixtures";
 
-function payFor(res: request.Response): string {
-  const required = decodePaymentRequiredHeader(res.headers["payment-required"] as string);
-  const accepted = required.accepts[0]!;
-  return encodePaymentSignatureHeader({
-    x402Version: 2,
-    accepted,
-    resource: required.resource,
-    payload: { signature: `0x${"11".repeat(65)}`, authorization: { from: PAYER, to: accepted.payTo, value: accepted.amount, validAfter: "0", validBefore: "9999999999", nonce: `0x${"22".repeat(32)}` } },
-  } as never);
-}
+const sampleRisk = async () => {
+  const d = baseDeps();
+  return buildRisk("r1", await d.market.snapshot(TOKEN, NOW.getTime() / 1000), { token: TOKEN, amountTokens: "10" }, d.calendar, NOW);
+};
 
 describe("revenue stats (N12)", () => {
   it("free mode answers paid routes without counting them as revenue", async () => {
     const app = createApp(baseDeps());
     await request(app).get(`/v1/quote?token=${TOKEN}`).expect(200);
-    await new Promise((r) => setTimeout(r, 20));
     const s = await request(app).get("/v1/stats").expect(200);
     expect(s.body.totals.external.calls).toBe(0);
     expect(s.body.totals.external.revenueUsd).toBe(0);
   });
 
-  it("a row with no settled payer is left out", () => {
+  it("only a call with a payer and a settlement transaction counts", () => {
     const { db } = baseDeps();
-    const row = { route: "quote", token: TOKEN, amountUsd: 0.01, amountAtomic: null, network: null, settlement: null, isOwn: false, createdAt: 1 };
-    recordCall(db, { ...row, requestId: "a", payer: null });
-    recordCall(db, { ...row, requestId: "b", payer: PAYER });
-    expect(stats(db).totals.external.calls).toBe(1);
+    const row = { route: "quote", token: TOKEN, amountUsd: 0.01, amountAtomic: null, network: null, isOwn: false, createdAt: 1 };
+    recordCall(db, { ...row, requestId: "a", payer: null, settlement: "0xabc" });
+    recordCall(db, { ...row, requestId: "b", payer: PAYER, settlement: null });
+    recordCall(db, { ...row, requestId: "c", payer: PAYER, settlement: "" });
+    recordCall(db, { ...row, requestId: "d", payer: PAYER, settlement: "0xabc" });
+    expect(stats(db).totals.external).toEqual({ calls: 1, revenueUsd: 0.01 });
   });
 });
 
 describe("advise without an advisor", () => {
   it("answers 503 before asking for a payment", async () => {
     const facilitator = fakeFacilitator();
-    const payment = buildPaymentMiddleware({ network: "eip155:84532", payTo: PAY_TO, facilitator });
-    const app = createApp(baseDeps({ payment, advisor: null }));
+    const app = createApp(baseDeps({ payment: paidBy(facilitator), advisor: null }));
     const res = await request(app).post("/v1/advise").set("accept", "application/json").send({ token: TOKEN, amountTokens: "1" }).expect(503);
     expect(res.headers["payment-required"]).toBeUndefined();
     expect(res.body.error.code).toBe("ADVISORY_UNAVAILABLE");
@@ -56,9 +48,8 @@ describe("advise without an advisor", () => {
 describe("advisor errors", () => {
   it("an API error from the advisor is a 503 advisory failure, never settled", async () => {
     const facilitator = fakeFacilitator();
-    const payment = buildPaymentMiddleware({ network: "eip155:84532", payTo: PAY_TO, facilitator });
     const advisor = { advise: async () => { throw new TypeError("fetch failed"); } };
-    const app = createApp(baseDeps({ payment, advisor }));
+    const app = createApp(baseDeps({ payment: paidBy(facilitator), advisor }));
     const body = { token: TOKEN, amountTokens: "1" };
     const first = await request(app).post("/v1/advise").set("accept", "application/json").send(body).expect(402);
     const res = await request(app).post("/v1/advise").set("accept", "application/json").set("PAYMENT-SIGNATURE", payFor(first)).send(body);
@@ -89,7 +80,7 @@ describe("advisor errors", () => {
     try {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const advisor = new ClaudeAdvisor({ authToken: "t", baseURL: base }, "m");
-      await expect(advisor.advise({ token: { ticker: "X" } } as unknown as RiskResponse)).rejects.toBeInstanceOf(AdvisoryError);
+      await expect(advisor.advise(await sampleRisk())).rejects.toBeInstanceOf(AdvisoryError);
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
     }
