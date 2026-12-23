@@ -141,6 +141,10 @@ export class PaymentDesk {
       if (row && ["settling", "settled", "unknown"].includes(row.state)) {
         return refuse(409, "PAYMENT_ALREADY_USED", "This payment was already used for a check. Fetch that answer with its answer key, or sign a new payment for a new one.");
       }
+      // Covered by the wallet check below too, but that one needs a known payer.
+      if (row?.state === "working" && row.updated_at > now - CLAIM_TTL_MS) {
+        return refuse(409, "PAYER_BUSY", "A check on this payment is still running. This one was not charged. Wait for the first to finish, then try again.");
+      }
       if (row && row.tries >= MAX_TRIES_PER_PAYMENT) {
         return refuse(429, "PAYMENT_RETRY_LIMIT", "Two checks on this payment have failed, so it can't be tried again. Nothing was charged. Sign a new payment to go on.");
       }

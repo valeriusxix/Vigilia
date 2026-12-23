@@ -89,7 +89,7 @@ pnpm typecheck
 cd contracts && npm test
 ```
 
-github runs all of that on every pull request, plus a check of every package against known flaws and a scan for leaked keys.
+github runs all of that on every pull request. it also opens every page of the built site in chrome under the headers vercel sends, checks every package against known flaws and scans for leaked keys.
 
 ## what's stored, and who can see it
 

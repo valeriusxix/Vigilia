@@ -216,6 +216,18 @@ describe("naming a payment", () => {
   });
 });
 
+describe("a payment whose payer can't be read", () => {
+  it("still does one piece of work at a time", () => {
+    const { desk } = baseDeps();
+    const p = { key: "k", payer: null, nonce: null, validBefore: null, asset: "0xa", network: "n", amount: "1" };
+    const first = { requestId: "a", route: "risk" as const };
+    expect(desk.claim(first, p)).toBeNull();
+    expect(desk.claim({ requestId: "b", route: "risk" }, p)?.code).toBe("PAYER_BUSY");
+    desk.release(first);
+    expect(desk.claim({ requestId: "c", route: "risk" }, p)).toBeNull();
+  });
+});
+
 describe("the books match the money", () => {
   it("a caller who hangs up is still recorded, and can fetch the answer with their key", async () => {
     const { advisor, finish } = slowAdvisor();
