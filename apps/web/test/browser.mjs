@@ -166,10 +166,9 @@ async function until(check, ms = 15_000) {
 async function sceneShare(p) {
   const picture = async (visibility) => {
     await p.evaluate(`document.querySelector("canvas").style.visibility = ${JSON.stringify(visibility)}`);
-    await sleep(300);
+    await p.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
     return (await p.send("Page.captureScreenshot", { format: "png" })).data;
   };
-  await sleep(1_500); // time to load its fonts and draw
   const shown = await picture("visible");
   const hidden = await picture("hidden");
   return p.evaluate(`(async () => {
@@ -195,7 +194,9 @@ async function checkPage(cdp, origin, page, n) {
   if (!(await until(() => p.evaluate(`document.body.innerText.includes(${JSON.stringify(page.text)})`)))) problems.push(`"${page.text}" never showed`);
   if (page.canvas) {
     if (!(await until(() => p.evaluate(`document.querySelector("canvas")?.width > 0`)))) problems.push("the 3D scene never started");
-    const share = await sceneShare(p);
+    // Software drawing on a busy machine is slow to start, so look again before calling it empty.
+    let share = 0;
+    await until(async () => (share = await sceneShare(p)) >= 0.01, 20_000);
     note = ` (3D scene on ${Math.round(share * 100)}% of the page)`;
     if (share < 0.01) problems.push(`the 3D scene stayed empty (it changes ${(share * 100).toFixed(2)}% of the page)`);
   }
