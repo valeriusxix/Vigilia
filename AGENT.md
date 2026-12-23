@@ -157,6 +157,7 @@ vigilia/
 2. **Chainlink tokenized-equity feeds on Base mainnet** (standard AggregatorV3 interface: `latestRoundData()`, `getRoundData()`, `decimals()`). Read through a Base mainnet RPC (`BASE_MAINNET_RPC_URL`). Feeds hold the last value off-hours, have no heartbeat off-hours, and freeze during corporate actions.
 3. **B20 token reads** (ERC-20 compatible plus B20 helpers such as `balanceOfUI` and the UI multiplier). Take the B20 ABI from Base's "Tokenized Stocks on Base" docs. Needed only for `/portfolio`.
 4. Chainlink recommends checking the **L2 sequencer uptime feed** on Base. If you can verify its address from Chainlink docs, check it and treat "sequencer down" as STALE for all feeds. If not, log it and skip.
+5. A check that is off or could not run (pause list, onchain multiplier, sequencer) is said in the answer's `warnings` and in `/v1/stocks`. Silence would read as "all fine".
 
 Launch set (each must appear in both the Base token list and Chainlink's Base feed list; drop any that does not): **AAPL, AMZN, GOOGL, META, MSFT, NVDA, TSLA**.
 
@@ -183,7 +184,7 @@ else if ageSeconds <= maxLiveAge[token]             → LIVE
 else                                                → STALE    (unexpected; warn loudly)
 ```
 
-- **Session windows** live in `config/market-calendar.json`, in America/New_York time. Default model of Chainlink's 24/5 coverage: open from **Sunday 20:00 ET to Friday 20:00 ET**, closed on full-day US market holidays. This is an assumption: Chainlink's page says the feeds cover regular, pre-market, post-market and overnight sessions but does not publish exact boundaries. `calibrate-heartbeat.ts` must confirm it against observed `updatedAt` history (walk back with `getRoundData`), and you adjust the config to what you observe. Log the result.
+- **Session windows** live in `config/market-calendar.json`, in America/New_York time. Default model of Chainlink's 24/5 coverage: open from **Sunday 20:00 ET to Friday 20:00 ET**, closed on full-day US market holidays. On the days US exchanges close at 13:00 ET (`earlyCloses`), late trading ends at 17:00 ET, so the price is FROZEN from then on. This is an assumption: Chainlink's page says the feeds cover regular, pre-market, post-market and overnight sessions but does not publish exact boundaries. `calibrate-heartbeat.ts` must confirm it against observed `updatedAt` history (walk back with `getRoundData`), and you adjust the config to what you observe. Log the result.
 - **maxLiveAge** = 90,720 s (the 24 h heartbeat plus 5%) for every token. Dec 11: per-token limits at 3 × the median gap marked healthy feeds stale, because a quiet feed only updates on a 0.5% move or the 24 h heartbeat. A feed that truly breaks in open hours can take up to a day to show stale.
 - `nextExpectedLiveAt`: the next session open from the calendar (null when LIVE).
 
@@ -206,10 +207,10 @@ Input (zod-validated, all decimals as strings):
 ```ts
 {
   token: `0x${string}`;          // B20 token address (N1)
-  amountTokens: string;          // > 0
+  amountTokens: string;          // 0.000001 to 1,000,000,000
   entryPrice?: string;           // USD per token
-  debtUsd?: string;              // if the position is borrowed against
-  liquidationLtv?: string;       // required when debtUsd is set, 0 < x < 1
+  debtUsd?: string;              // if the position is borrowed against, up to 1e12
+  liquidationLtv?: string;       // required when debtUsd is set, 0.01 <= x < 1
   borrowAprPct?: string;         // optional carry, e.g. "8.5"
 }
 ```
@@ -226,6 +227,8 @@ breachProbability = Φ( ln(liquidationPrice / price) / sigmaGap )   // lognormal
 carryToReopenUsd  = debtUsd × (borrowAprPct/100) × hoursToReopen / 8760
 drawdown95Usd     = valueUsd × (1 − exp(−move95))                  // when there is no debt
 ```
+Limits are checked before a payment is asked for, and a debt that implies a liquidation price above $1e9 a token is refused as a typing mistake. Every number in the result must be finite, or the call fails uncharged.
+
 If `price ≤ liquidationPrice`, return `liquidatableNow: true` and skip the probability. Implement Φ with a standard erf approximation and unit-test it against known values.
 
 **Flags** (array of codes plus human text): `FEED_FROZEN`, `FEED_STALE`, `FEED_PAUSED`, `MULTIPLIER_CHANGE_SCHEDULED` (if the Base API or the token exposes a pending UI-multiplier update), `LOW_HISTORY`, `NEAR_LIQUIDATION` (distance < 2 × move95), `SEQUENCER_DOWN`.
@@ -289,7 +292,7 @@ Copy motto (Latin, with translation on hover/focus): *"Dum mercatus dormit, vigi
    - Scroll narrative (desktop, can be cut): three short beats with camera moves: "Markets sleep." → "Tokens don't." → "Vigilia keeps watch." Then the Risk Lab call to action.
 2. **Stock panel** (route `/stock/:address`, a side sheet over the scene). Free data from `/v1/stocks`, then a **"Get live quote · $0.01"** button that runs the paid quote. Shows price, implied share price, multiplier, feed status with exact `updatedAt` in UTC and local time, gap-risk band (after the paid quote), and flags.
 3. **`/lab` Risk Lab.** Form for `/v1/risk` (token select, amount, optional entry price, optional debt + liquidation LTV + APR). Two buttons: **"Run risk check · $0.03"** and **"Risk + advisory · $0.10"**. Result card: value, P&L, liquidation price, distance, breach probability before reopen, band, flags, and the Claude advisory when bought. Under it, the attestation strip (section 7.5).
-4. **`/proof` Ledger.** Recent attestations (request id, route, token, time, tx link). Selecting one fetches `/v1/attestations/:requestId`, **recomputes the keccak256 of the canonical JSON in the browser**, reads the onchain event, and shows "Hash matches the ledger" or "Mismatch". This page is a demo highlight: build it well.
+4. **`/proof` Ledger.** Recent records (id hash, route, token, hour, tx link; never the request id or the answer). The visitor checks their own copy: paste an answer, or its answer key. The page **works out the id hash and the keccak256 of the canonical JSON in the browser**, reads the `Attested` event for that id hash from the ledger contracts built into the site (`VITE_LEDGER_ADDRESS`, then `KNOWN_LEDGERS`), and says whether they match. The API is what's being checked, so it never decides which record, contract or chain is read, and a match with the API alone reads as "waiting on the ledger". This page is a demo highlight: build it well.
 5. **`/agents` For agents.** Endpoint table with prices, a raw 402 example (request and response), a copy-ready TypeScript snippet using `@x402/fetch`, the ledger contract address, network, the stats (own vs external, N12), and links to `/openapi.json` and `/llms.txt`.
 6. Footer on every page: "Not investment advice. Vigilia reads public onchain data only. Coinbase tokenized stocks are available only to eligible persons outside the United States. Built on Base."
 
@@ -299,10 +302,10 @@ States the UI must handle, each with its own clear message and no dead ends:
 1. Wallet not connected → "Connect a wallet to pay per check." (wagmi connectors: injected + Coinbase Wallet; WalletConnect only if a project id is configured.)
 2. Wrong network → one-click switch to Base Sepolia (or mainnet when `VITE_CHAIN=base`).
 3. Not enough USDC → "This check costs $0.03 in USDC on Base Sepolia." with a note that Circle's testnet faucet provides test USDC.
-4. Signing → the wallet signature prompt; show the exact amount and recipient before calling it.
+4. Signing → the wallet signature prompt; show the exact amount and the full recipient address before calling it. Network, token and price must be the published ones, and what the wallet is asked to sign must be the payment that was confirmed, field by field, or nothing is signed.
 5. Paying → spinner on the button only, the rest of the page stays usable.
 6. Settled → result renders; a small receipt shows amount, payer, network and the settlement reference from the x402 response.
-7. Server error → "No charge was made." plus retry. This must be true (N9).
+7. Error after signing → look the payment up before saying anything about money: first the stored answer (by its key), then USDC's own record of the signature. "No charge was made" is said only when the signature expired unused (N9). Until then: "not known yet", with a way to check again.
 8. Attestation → strip shows `pending` → `confirmed · block N · view tx`. When confirmed, the scene plays the mote-to-obelisk animation.
 
 Signer note: `ExactEvmScheme` from `@x402/evm` takes a viem signer. In the browser, adapt the wagmi `WalletClient` into what the scheme expects (address + `signTypedData`). Confirm the expected signer shape in the `@x402/evm` source/types before writing the adapter.
@@ -353,7 +356,7 @@ contract VigiliaLedger {
         int256  feedAnswer;     // Chainlink answer used (8 decimals)
         FeedStatus status;
         RiskBand band;
-        uint8   route;          // 1 quote, 2 risk, 3 advise, 4 portfolio
+        uint8   route;          // 1 quote, 2 risk, 3 advise; 4 is reserved
     }
 
     event Attested(
@@ -382,7 +385,8 @@ contract VigiliaLedger {
 
 ### 8.3 Rules
 
-- Ownership: OpenZeppelin `Ownable2Step` (deployer = owner). Owner manages attesters; there is nothing else to own.
+- Ownership: OpenZeppelin `Ownable2Step` (deployer = owner). Owner manages attesters; there is nothing else to own. Giving up ownership is disabled. The owner key stays offline and is never the attester's: the deploy script refuses one key for both.
+- A zero request id, a zero token or a route outside 1 to 4 reverts.
 - Storage: only `mapping(bytes32 => uint64) attestedAt` and `mapping(address => bool) isAttester`. Everything else goes in the event.
 - Duplicate `requestId` reverts with `AlreadyAttested`.
 - No `payable`, no `receive`/`fallback`, no `delegatecall`, no external calls, no proxies.
@@ -392,8 +396,11 @@ contract VigiliaLedger {
 
 ### 8.4 Attester service (in apps/api)
 
-- A queue (in-process, persisted to SQLite) collects attestations after each successful paid response. A worker flushes every 15 s or every 20 items via `attestBatch`, with viem's nonce management and retries with backoff. Attestation never blocks or delays the API response.
-- The response includes `attestation: { requestId, responseHash, status: "pending", chainId }`. `GET /v1/attestations/:requestId` later returns `status: "confirmed"`, `txHash`, `blockNumber`.
+- Each answer is stored before its payment is collected, as `unsettled`: not listed, not served, not sent to the ledger. The payment desk releases it the moment the money has moved, whether or not the caller is still connected, and drops it if the payment fails. A queue (in-process, persisted to SQLite) then collects released answers. A worker flushes every 15 s or every 20 items via `attestBatch`, with viem's nonce management and retries with backoff; rows that keep failing are retried hourly, never dropped. Attestation never blocks or delays the API response.
+- The response includes `attestation: { requestId, responseHash, status: "pending", chainId, answerKey }`, with `status: "off"` when no ledger is configured. `GET /v1/attestations/:id` (request id or its hash) later returns `status: "confirmed"`, `txHash`, `blockNumber` and `ledger`.
+- **Privacy:** an answer holds the customer's position. It is returned only to whoever sends its `answerKey` (32 random bytes, made by the client in the `X-Answer-Key` header or by the API); only the key's SHA-256 is stored. Lists show hashes, route, token, status and the hour. Every answer carries a random `salt`, so its public hash can't be guessed at.
+- `KNOWN_LEDGERS` in `packages/shared` lists every ledger this project has written to. A redeploy adds one, and older records keep verifying.
+- The worker logs an `alert` when entries wait over an hour or the ledger wallet falls below 0.001 ETH.
 - `responseHash` is keccak256 over the UTF-8 bytes of the RFC 8785 canonical JSON of the response body **without** the `attestation` field. The web Proof page recomputes it with the same canonicalization; both sides share one implementation from `packages/shared`.
 - Builder Code (optional, N8): if `BUILDER_CODE` is set, append it to attestation transactions as an ERC-8021 data suffix (viem supports a `dataSuffix` on contract writes). Follow Base's Builder Codes docs for the encoding.
 
@@ -411,12 +418,13 @@ Base path `/v1`. JSON only. All errors: `{ "error": { "code": "STRING", "message
 | `POST /v1/risk` | $0.03 | position (6.5) | Quote + position risk + flags + attestation |
 | `POST /v1/advise` | $0.10 | position (6.5) | Risk + `advisory` from Claude + attestation |
 | `GET /v1/portfolio?wallet=0x…` | $0.05 | wallet | (nice to have) holdings in shares, concentration, combined gap risk |
-| `GET /v1/attestations/:requestId` | free | id | Canonical response, hash, ledger status and tx |
+| `GET /v1/answer` | free | `X-Answer-Key` header | The whole answer again, for whoever holds its key. 409 while its payment is still being confirmed |
+| `GET /v1/attestations/:id` | free | request id or its hash | Hash, ledger status and tx; the answer too when its `X-Answer-Key` is sent |
 | `GET /v1/attestations?limit=20` | free | limit | Recent attestations (for the Proof page) |
 | `GET /v1/stats` | free | none | Paid calls and revenue by route, split `external` vs `own` (N12) |
 | `GET /openapi.json` | free | none | OpenAPI 3.1 spec generated from the zod schemas |
 | `GET /llms.txt` | free | none | Plain-text guide for agents: what Vigilia is, endpoints, prices, how to pay |
-| `GET /health` | free | none | `{ ok, feedsReachable, ledgerReachable, attesterBalanceEth }` |
+| `GET /health` | free | none | `{ ok, feedsReachable, ledgerReachable, attesterBalanceEth, ledgerBacklog }` |
 
 Use **query parameters, not path parameters, on paid routes** so the x402 route matching is exact and simple.
 
@@ -425,6 +433,7 @@ Use **query parameters, not path parameters, on paid routes** so the x402 route 
 ```json
 {
   "requestId": "6f0c1c3e-7d0e-4b36-9a8e-1d2b7f1a0c55",
+  "salt": "0x… (32 random bytes)",
   "product": "Vigilia",
   "asOf": "2026-12-12T09:14:03Z",
   "token": { "address": "0x…", "ticker": "NVDA", "name": "NVIDIA (tokenized)" },
@@ -460,8 +469,9 @@ Use **query parameters, not path parameters, on paid routes** so the x402 route 
   "flags": [
     { "code": "FEED_FROZEN", "text": "US markets are closed. This price is Friday's last value and will not update until Sunday 20:00 ET." }
   ],
+  "warnings": [],
   "disclaimer": "Not investment advice. Reads public onchain data only.",
-  "attestation": { "requestId": "6f0c…", "responseHash": "0x…", "status": "pending", "chainId": 84532 }
+  "attestation": { "requestId": "6f0c…", "responseHash": "0x…", "status": "pending", "chainId": 84532, "answerKey": "… (keep it private)" }
 }
 ```
 
@@ -488,7 +498,7 @@ const facilitator = new HTTPFacilitatorClient({ url: env.X402_FACILITATOR_URL })
 const resourceServer = new x402ResourceServer(facilitator).register(NETWORK, new ExactEvmScheme());
 
 const paid = (price: string, description: string) => ({
-  accepts: [{ scheme: "exact", price, network: NETWORK, payTo: env.X402_PAY_TO }],
+  accepts: [{ scheme: "exact", price, network: NETWORK, payTo: env.X402_PAY_TO, maxTimeoutSeconds: 120 }],
   description,
   mimeType: "application/json",
 });
@@ -501,8 +511,10 @@ app.use(paymentMiddleware({
 ```
 
 - Testnet: the public x402.org test facilitator (URL in the x402 docs; testnets only).
-- Mainnet (only on Val's go-ahead): Coinbase's CDP facilitator, which needs `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET`. The CDP docs show a `createX402Server` helper from `@coinbase/cdp-sdk/x402` with `environment: "production"`; use whichever path the current docs recommend.
-- Record each settled payment in SQLite (`calls` table) with route, token, payer, amount, network, settlement reference and `is_own` (payer in `OWN_WALLETS`).
+- Mainnet (only on Val's go-ahead): Coinbase's CDP facilitator, which needs `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET`. `apps/api/src/cdpAuth.ts` signs those requests with Node's own crypto; don't add Coinbase's SDK for it (about 55 more packages on a server that holds a key). The facilitator says who has paid, so only the known one for each network is accepted.
+- **x402 collects last, so a signed payment passes the check again until it is collected.** Every paid request goes through the payment desk (`apps/api/src/payments.ts`), driven by x402's lifecycle hooks: one running check per payer, two tries per payment, three unpaid advisories an hour per payer, daily caps on Claude calls (`ADVISE_DAILY_LIMIT`, `ADVISE_DAILY_LIMIT_PER_WALLET`), and no payment signed to stay valid for more than an hour. Keep any new paid route behind it.
+- **Never tell a payer "not charged" on a guess.** Before collecting starts, a failure is not charged. After it, only a refusal that proves nothing was sent counts as "not charged"; a timeout is `PAYMENT_UNCONFIRMED`, and the desk asks the USDC contract (`authorizationState`) until the payment is used or expired.
+- Record each settled payment in SQLite (`calls` table) with route, token, payer, amount, network, settlement reference and `is_own` (payer in `OWN_WALLETS`). `/v1/stats` counts only rows with a payer and a settlement transaction.
 - **Test N9:** a paid route whose handler throws must return 5xx and must not settle. Write this test against Base Sepolia before trusting it.
 
 ### 9.3 Claude advisory (`/v1/advise`)
@@ -517,6 +529,7 @@ app.use(paymentMiddleware({
 You are Vigilia's analyst. You write short, plain-language risk notes about one position in a Coinbase tokenized stock on Base.
 You receive a JSON object with numbers computed by Vigilia's risk engine. Those numbers are final.
 - Never compute, change, round differently or invent a number. Refer only to numbers in the input.
+- Copy each figure with the digits it has in the input. The one change allowed is to write a share of one (ltv, breachProbability) as a percentage. Every figure is checked against the input afterwards, and a note with any other number is thrown away.
 - Lead with what matters most right now: whether the price is live or frozen, and how far the position is from liquidation if it has debt.
 - If the feed is FROZEN, explain that the reference price will not move until markets reopen, while the token may still trade on Base.
 - Do not tell the user to buy, sell or hold. Describe risk, not actions.
@@ -524,9 +537,12 @@ You receive a JSON object with numbers computed by Vigilia's risk engine. Those 
 Return only the JSON object required by the schema.
 ```
 
+- After the reply, `advise/numbers.ts` compares every figure in it with the engine's output (N10). A note with any other figure is a failure: 503, not charged. Figures written out in words are not caught.
+- Everything that can fail for free fails before Claude is called: input, price reads, the engine, the finite-number check.
+
 ### 9.4 Security
 
-helmet; CORS allowlist from `CORS_ORIGIN`; JSON body limit 10 kb; zod on every input; reject unknown fields; per-IP rate limit on free routes (60/min); cache quotes for 15 s per token and the token list for 5 min; pino logs with secrets redacted; never log full request bodies containing addresses at info level.
+helmet; CORS allowlist from `CORS_ORIGIN`; JSON body limit 10 kb; zod on every input; reject unknown fields; per-IP rate limit on every route (60/min each, paid ones together); cache quotes for 15 s per token and the token list for 5 min; pino logs with secrets redacted; never log full request bodies containing addresses at info level. Errors are logged and stored through `safeError`, which keeps an address's host and drops the rest, since RPC keys live in the path. A failed paid call is logged with its request id and cause; the caller gets a plain message. Lines with an `alert` field need a person. The site sends a Content-Security-Policy and may not be framed (`apps/web/vercel.json`): a new outside address the page needs goes in there.
 
 ### 9.5 Environment variables
 
@@ -534,20 +550,25 @@ helmet; CORS allowlist from `CORS_ORIGIN`; JSON body limit 10 kb; zod on every i
 # api
 PORT=8402
 NETWORK_MODE=testnet                 # testnet | mainnet (mainnet only with Val's go-ahead)
-X402_PAY_TO=0x…                      # Val's receiving address
-X402_FACILITATOR_URL=…               # testnet facilitator from x402 docs
+X402_PAY_TO=0x…                      # Val's receiving address; required unless ALLOW_UNPAID=1
+ALLOW_UNPAID=                        # 1 = free answers on your own machine; refused in production
+X402_FACILITATOR_URL=                # empty = the network's own; others are refused
 CDP_API_KEY_ID=                      # mainnet only
 CDP_API_KEY_SECRET=                  # mainnet only
 BASE_MAINNET_RPC_URL=…               # for Chainlink feeds + B20 reads
 BASE_SEPOLIA_RPC_URL=…               # for the ledger
 ATTESTER_PRIVATE_KEY=0x…             # testnet ETH only
-LEDGER_ADDRESS=0x…
+LEDGER_ADDRESS=0x…                   # both of these, or neither with ALLOW_NO_LEDGER=1
+ALLOW_NO_LEDGER=
 BUILDER_CODE=                        # optional, only after Val registers one
 ANTHROPIC_API_KEY=…
 ANTHROPIC_MODEL=claude-opus-5-5
+ADVISE_DAILY_LIMIT=100               # Claude calls in any 24 h, everyone together
+ADVISE_DAILY_LIMIT_PER_WALLET=20
 DATABASE_PATH=/data/vigilia.sqlite
 CORS_ORIGIN=https://…
-OWN_WALLETS=0x…,0x…                  # every wallet Val or the demo controls (N12)
+OWN_WALLETS=0x…,0x…                  # every wallet Val or the demo controls (N12); a mistyped one stops the start-up
+TRUST_PROXY_HOPS=1                   # 1 behind Railway, 0 with no proxy; higher is read as 1
 
 # web
 VITE_API_URL=…
@@ -556,14 +577,14 @@ VITE_LEDGER_ADDRESS=0x…
 VITE_WALLETCONNECT_PROJECT_ID=       # optional
 
 # agent-demo
-DEMO_PRIVATE_KEY=0x…                 # funded with test USDC; its address must be in OWN_WALLETS
+DEMO_PRIVATE_KEY=0x…                 # funded with test USDC; its address must be in OWN_WALLETS. In .env, never on the command line
 ```
 
 ---
 
 ## 10. Agent demo (`apps/agent-demo`)
 
-A Node script that shows "an agent paying for risk": it wraps `fetch` with `@x402/fetch` (`x402Client` + `ExactEvmScheme(signer)` registered for `eip155:*`), then for 2–3 tokens calls quote → risk → advise, printing a clean transcript (request, 402 terms, settlement, response headline, attestation id). It runs **once per invocation**; no loops, no schedulers (N12). Its wallet is in `OWN_WALLETS`.
+A Node script that shows "an agent paying for risk": it wraps `fetch` with `@x402/fetch` (`x402Client` + `ExactEvmScheme(signer)` registered for Base Sepolia only, with a spending limit of $0.10 a call), then for 2–3 tokens calls quote → risk → advise, printing a clean transcript (request, 402 terms, settlement, response headline, attestation id). It runs **once per invocation**; no loops, no schedulers (N12). Its wallet is in `OWN_WALLETS`.
 
 ---
 
