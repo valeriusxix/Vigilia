@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { getAttestation, type AttestationDetail } from "../lib/api";
+import { useStore } from "../state/store";
 
 export const explorerFor = (chainId: number) => (chainId === 8453 ? "https://basescan.org" : "https://sepolia.basescan.org");
 
@@ -63,6 +64,26 @@ export function AttestationStrip({ requestId }: { requestId: string }) {
         </span>
       )}
       <Link to={`/proof?id=${requestId}`}>Check the hash</Link>
+      <SaveAnswer requestId={requestId} />
     </div>
+  );
+}
+
+/** The answer is private and opens with its key, which is inside this file: without it nobody can show it again. */
+function SaveAnswer({ requestId }: { requestId: string }) {
+  const answer = useStore((s) => s.answers[requestId]);
+  if (!answer) return null;
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(answer, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `vigilia-${requestId.slice(0, 8)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  };
+  return (
+    <button type="button" className="btn btn-quiet" onClick={save} title="Includes the key that opens this answer again">
+      Save this answer
+    </button>
   );
 }

@@ -24,6 +24,7 @@ function StockSheetFor({ address }: { address: string }) {
   const stocks = useStore((s) => s.stocks);
   const select = useStore((s) => s.select);
   const stock = stocks.find((s) => s.address.toLowerCase() === address.toLowerCase());
+  const keepAnswer = useStore((s) => s.keepAnswer);
   const [quote, setQuote] = useState<QuoteResponse | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
 
@@ -75,8 +76,16 @@ function StockSheetFor({ address }: { address: string }) {
           onResult={(json, r) => {
             setQuote(json as unknown as QuoteResponse);
             setReceipt(r);
+            keepAnswer(json);
           }}
         />
+      ) : null}
+      {stock.warnings?.length ? (
+        <ul className="flags muted" aria-label="Warnings">
+          {stock.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
       ) : null}
 
       {quote ? (
