@@ -85,7 +85,11 @@ function openChrome() {
   const close = () =>
     new Promise((done) => {
       child.on("exit", () => {
-        rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+        try {
+          rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        } catch {
+          // Chrome's helpers may still be writing. A leftover temporary folder is no reason to fail.
+        }
         done();
       });
       child.kill();
