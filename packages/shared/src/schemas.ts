@@ -1,10 +1,6 @@
 import { z } from "zod";
 import { FEED_STATUSES, FLAG_CODES, RISK_BANDS } from "./constants";
 
-// zod tries `new Function` to see whether it may generate code. The site's Content-Security-Policy
-// never allows that, so in a browser zod is told not to try. The checks themselves are the same.
-if ("document" in globalThis) z.config({ jitless: true });
-
 export const addressSchema = z
   .string()
   .regex(/^0x[0-9a-fA-F]{40}$/, "must be a 0x-prefixed 20-byte address")
