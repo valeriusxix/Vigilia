@@ -1,5 +1,5 @@
 {
-  "_note": "Feed session model for Chainlink's 24/5 tokenized-equity feeds. One session per US trading day D, from (D-1) 20:00 to D 20:00 America/New_York, i.e. Sunday 20:00 ET to Friday 20:00 ET. Boundaries are an assumption until scripts/calibrate-heartbeat.ts confirms them. Holidays: NYSE full-day closures for 2026-2028 (2026-2027 from ICE's calendar announcement; 2028 from NYSE's holiday rules, check it against ICE's list when published; New Year's Day 2028 falls on a Saturday and is not observed). Early closes (2026-11-27, 2026-12-24, 2027-11-26) are not modelled; the overnight session still runs. The API logs a warning when the list is about to run out.",
+  "_note": "Feed session model for Chainlink's 24/5 tokenized-equity feeds. One session per US trading day D, from (D-1) 20:00 to D 20:00 America/New_York, i.e. Sunday 20:00 ET to Friday 20:00 ET. Boundaries are an assumption until scripts/calibrate-heartbeat.ts confirms them. Holidays: NYSE full-day closures for 2026-2028, checked against nyse.com/trade/hours-calendars on Dec 23 2026 (New Year's Day 2028 falls on a Saturday and is not observed). earlyCloses: days the exchanges close at 13:00 ET. Late trading ends at 17:00 ET on those days (same NYSE page) and Chainlink's docs say nothing about them, so prices count as FROZEN from 17:00 ET rather than LIVE with nothing trading. The API logs a warning when the list is about to run out.",
   "timezone": "America/New_York",
   "sessionBoundary": "20:00",
   "holidays": [
@@ -33,6 +33,13 @@
     "2028-11-23",
     "2028-12-25"
   ],
+  "earlyCloses": {
+    "2026-11-27": "17:00",
+    "2026-12-24": "17:00",
+    "2027-11-26": "17:00",
+    "2028-07-03": "17:00",
+    "2028-11-24": "17:00"
+  },
   "liveness": {
     "_note": "Base docs: during market hours feeds update on a 0.5% deviation or a 24-hour heartbeat, so a quiet feed can legitimately go hours without an update. Every token uses defaultMaxLiveAgeSeconds (heartbeat plus 5%). A per-token override can go in maxLiveAgeSeconds, keyed by token address, but none is set: 3x the median gap marked healthy feeds stale (Dec 11 calibration).",
     "defaultMaxLiveAgeSeconds": 90720,

@@ -1,10 +1,10 @@
-import { ROUTES } from "@vigilia/shared/constants";
+import { ANSWER_KEY_HEADER, CAIP2, KNOWN_LEDGERS, PAYMENT_TIMEOUT_SECONDS, ROUTES, USDC } from "@vigilia/shared/constants";
 import { useEffect, useState } from "react";
-import { API_URL, CHAIN, getRoot, getStats, type ApiRoot, type Stats } from "../lib/api";
+import { API_URL, CHAIN, getRoot, getStats, LEDGER_ADDRESS, type ApiRoot, type Stats } from "../lib/api";
 import { money } from "../lib/format";
 
 const chainName = CHAIN === "base" ? "Base" : "Base Sepolia";
-const chainId = CHAIN === "base" ? "eip155:8453" : "eip155:84532";
+const chainId = CHAIN === "base" ? CAIP2.base : CAIP2.baseSepolia;
 
 const endpoints = [
   { ...ROUTES.quote, what: "Feed status, price, implied share price and gap risk for one token. ?token=0x…" },
@@ -12,19 +12,29 @@ const endpoints = [
   { ...ROUTES.advise, what: "Everything in risk, plus a short written read of the position by Claude." },
 ];
 
-const snippet = `import { privateKeyToAccount } from "viem/accounts";
+const snippet = `import { randomBytes } from "node:crypto";
+import { privateKeyToAccount } from "viem/accounts";
 import { x402Client, wrapFetchWithPayment } from "@x402/fetch";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
 
 const account = privateKeyToAccount(process.env.AGENT_KEY as \`0x\${string}\`);
-const pay = wrapFetchWithPayment(fetch, new x402Client().register("eip155:*", new ExactEvmScheme(account)));
+// ${chainName} only, and never more than the dearest check costs.
+const client = new x402Client()
+  .register("${chainId}", new ExactEvmScheme(account))
+  .setSpendControls({ maxAmountPerPayment: "${ROUTES.advise.price}" });
+const pay = wrapFetchWithPayment(fetch, client);
 
+// Your own key for this answer, new for every call. If the connection drops after paying,
+// GET ${API_URL}/v1/answer with the same header returns the answer.
+const answerKey = randomBytes(32).toString("base64url");
 const res = await pay("${API_URL}/v1/risk", {
   method: "POST",
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", "${ANSWER_KEY_HEADER}": answerKey },
   body: JSON.stringify({ token: "0x…", amountTokens: "10", debtUsd: "2500", liquidationLtv: "0.8" }),
 });
-console.log(await res.json()); // a failed check returns a 4xx or 5xx and is never charged`;
+console.log(await res.json());
+// A failed check returns a 4xx or 5xx and is not charged. The one exception is the error code
+// PAYMENT_UNCONFIRMED: the payment may still go through, so ask /v1/answer before paying again.`;
 
 const example402 = `POST /v1/risk HTTP/1.1
 content-type: application/json
@@ -41,9 +51,9 @@ PAYMENT-REQUIRED: <base64 JSON>
     "scheme": "exact",
     "network": "${chainId}",
     "amount": "30000",
-    "asset": "<USDC on ${chainName}>",
+    "asset": "${USDC[chainId]}",
     "payTo": "<Vigilia's address>",
-    "maxTimeoutSeconds": 60
+    "maxTimeoutSeconds": ${PAYMENT_TIMEOUT_SECONDS}
   }]
 }
 
@@ -69,7 +79,7 @@ export function Agents() {
       <h1>For agents</h1>
       <p className="lede">
         No keys and no sign-up. Call an endpoint, get a 402 with the price, pay it in USDC with x402, get the answer. If the check fails you get a 4xx
-        or 5xx status and nothing is settled.
+        or 5xx status and are not charged. One payment buys one check, and each wallet runs one check at a time.
       </p>
 
       <section className="panel">
@@ -94,9 +104,14 @@ export function Agents() {
                 </tr>
               ))}
               <tr>
+                <td className="mono">GET /v1/answer</td>
+                <td className="mono">free</td>
+                <td>An answer you paid for, again. Send its key in the {ANSWER_KEY_HEADER} header.</td>
+              </tr>
+              <tr>
                 <td className="mono">GET /v1/stocks, /v1/attestations, /v1/stats</td>
                 <td className="mono">free</td>
-                <td>The watch list, the ledger index and call counts.</td>
+                <td>The watch list, the ledger index (hashes, never the answers) and call counts.</td>
               </tr>
             </tbody>
           </table>
@@ -145,7 +160,7 @@ export function Agents() {
           </div>
           <div className="kv">
             <dt>Ledger contract</dt>
-            <dd className="mono hash">{root?.ledger ? root.ledger.address : "Not deployed yet"}</dd>
+            <dd className="mono hash">{LEDGER_ADDRESS ?? KNOWN_LEDGERS[KNOWN_LEDGERS.length - 1]}</dd>
           </div>
         </dl>
       </section>

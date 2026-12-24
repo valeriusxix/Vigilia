@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./loadEnvFile";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { pino } from "pino";
@@ -10,8 +10,11 @@ import { Attester } from "./attester";
 import { calendarCoversThrough, loadCalendar, loadFeeds } from "./config";
 import { openDb } from "./db";
 import { loadEnv, networkFor } from "./env";
+import { usdcPaymentChain } from "./chain/usdc";
 import { LiveMarket } from "./market";
-import { buildPaymentMiddleware, facilitatorConfig } from "./x402";
+import { PaymentDesk } from "./payments";
+import { safeError } from "./safeError";
+import { facilitatorConfig, type PaymentOptions } from "./x402";
 
 const env = loadEnv();
 
@@ -22,7 +25,10 @@ const log = pino({
     paths: ["*.privateKey", "*.apiKey", "*.ATTESTER_PRIVATE_KEY", "*.ANTHROPIC_API_KEY", "*.ANTHROPIC_AUTH_TOKEN", "*.CDP_API_KEY_SECRET", "req.headers.authorization", 'req.headers["payment-signature"]'],
     censor: "[redacted]",
   },
+  // A last net for any line that logs an error as it came: addresses and keys are taken out here too.
+  serializers: { err: safeError },
 });
+for (const note of env.notes) log.warn(note);
 
 const calendar = loadCalendar();
 
@@ -73,8 +79,9 @@ if (!advisor) log.warn("advisor disabled: no ANTHROPIC_API_KEY or ANTHROPIC_AUTH
 else if (env.ANTHROPIC_BASE_URL) log.info({ host: new URL(env.ANTHROPIC_BASE_URL).host }, "advisor via gateway");
 
 const network = networkFor(env);
-const payment = env.X402_PAY_TO
-  ? buildPaymentMiddleware({
+// loadEnv only lets X402_PAY_TO be missing when ALLOW_UNPAID says so.
+const payment: PaymentOptions | null = env.X402_PAY_TO
+  ? {
       network,
       payTo: env.X402_PAY_TO as `0x${string}`,
       facilitator: facilitatorConfig({
@@ -82,10 +89,19 @@ const payment = env.X402_PAY_TO
         url: env.X402_FACILITATOR_URL,
         cdp: { apiKeyId: env.CDP_API_KEY_ID, apiKeySecret: env.CDP_API_KEY_SECRET },
       }),
-    })
+    }
   : null;
-if (!payment) log.warn("x402 disabled: X402_PAY_TO not set; paid routes answer for free (dev only)");
-if (!payment && env.NODE_ENV === "production") throw new Error("X402_PAY_TO is required in production");
+if (!payment) log.warn("payments are off (ALLOW_UNPAID): paid routes answer for free");
+
+const desk = new PaymentDesk(db, {
+  log,
+  ownWallets: env.ownWallets,
+  advisoryDailyLimit: env.ADVISE_DAILY_LIMIT,
+  advisoryDailyLimitPerPayer: env.ADVISE_DAILY_LIMIT_PER_WALLET,
+  chain: usdcPaymentChain(network, network === "eip155:8453" ? env.BASE_MAINNET_RPC_URL : env.BASE_SEPOLIA_RPC_URL),
+  onSettled: () => attester.nudge(),
+});
+desk.start();
 
 const app = createApp({
   market,
@@ -94,10 +110,10 @@ const app = createApp({
   attester,
   advisor,
   payment,
+  desk,
   log,
   network,
   ledgerAddress: env.LEDGER_ADDRESS ?? null,
-  ownWallets: env.ownWallets,
   corsOrigins: env.CORS_ORIGIN.split(",").map((s) => s.trim()),
   version: VERSION,
   trustProxyHops: env.TRUST_PROXY_HOPS,
@@ -112,6 +128,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     shuttingDown = true;
     log.info({ sig }, "shutting down");
     attester.stop();
+    desk.stop();
     // Keep-alive sockets would hold server.close() open forever: drop the idle ones now and,
     // if a request is still running after 10 s, the rest.
     server.close(() => {

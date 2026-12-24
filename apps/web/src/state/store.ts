@@ -13,6 +13,9 @@ type State = {
   reducedMotion: boolean;
   webgl: boolean;
   wallet: { address: `0x${string}` | null; chainId: number | null };
+  /** Answers paid for in this tab, by request id, so the Ledger page can check the copy that was received. */
+  answers: Record<string, Record<string, unknown>>;
+  keepAnswer: (json: Record<string, unknown>) => void;
   setStocks: (s: StockListItem[], asOf: string) => void;
   setStocksError: (e: string | null) => void;
   select: (t: string | null) => void;
@@ -44,6 +47,8 @@ export const useStore = create<State>((set) => ({
   reducedMotion: reduced,
   webgl: true,
   wallet: { address: null, chainId: null },
+  answers: {},
+  keepAnswer: (json) => set((s) => (typeof json.requestId === "string" ? { answers: { ...s.answers, [json.requestId]: json } } : s)),
   // Keep the same array when nothing changed, so the scene and rail do not redo their work every poll.
   setStocks: (stocks, stocksAsOf) => set((s) => ({ stocks: sameStocks(s.stocks, stocks) ? s.stocks : stocks, stocksAsOf, stocksError: null })),
   setStocksError: (stocksError) => set({ stocksError }),

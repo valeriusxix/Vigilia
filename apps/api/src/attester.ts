@@ -1,14 +1,16 @@
 // Attestation queue (AGENT.md 8.4). Persisted in SQLite, flushed in batches by a worker.
 // It never blocks or delays an API response: routes only enqueue.
-import { FEED_STATUSES, RISK_BANDS, ROUTES, requestIdHash, responseHash, vigiliaLedgerAbi, type RouteName } from "@vigilia/shared";
+import { FEED_STATUSES, KNOWN_LEDGERS, LEDGER_CHAIN_ID, RISK_BANDS, ROUTES, requestIdHash, responseHash, vigiliaLedgerAbi, type RouteName } from "@vigilia/shared";
 import { Attribution } from "ox/erc8021";
 import type { Logger } from "pino";
 import { createPublicClient, createWalletClient, formatEther, http, nonceManager, type Hex, type PublicClient, type WalletClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
+import { hashAnswerKey } from "./answers";
 import type { Db } from "./db";
+import { isRevert } from "./chain/feeds";
+import { safeError } from "./safeError";
 
-export const LEDGER_CHAIN_ID = baseSepolia.id;
 const MAX_BATCH = 20;
 const FLUSH_MS = 15_000;
 const MAX_ATTEMPTS = 8;
@@ -18,6 +20,12 @@ const FAILED_RETRY_MS = 3_600_000;
 const BLOCK_SECONDS = 2;
 const LOG_CHUNK = 2_000n;
 const LOG_MAX_CHUNKS = 30;
+/** Below this the ledger wallet needs test ETH soon. One batch costs a few millionths. */
+export const LOW_BALANCE_WEI = 1_000_000_000_000_000n; // 0.001 ETH
+const BALANCE_CHECK_MS = 3_600_000;
+/** An entry should be onchain within a minute; an hour late means something needs a look. */
+const BACKLOG_AGE_MS = 3_600_000;
+const HOUR_MS = 3_600_000;
 
 export interface AttestInput {
   requestId: string;
@@ -28,27 +36,36 @@ export interface AttestInput {
 export interface AttestationRef {
   requestId: string;
   responseHash: `0x${string}`;
-  status: "pending" | "confirmed" | "failed";
+  status: "pending" | "confirmed" | "failed" | "off";
   chainId: number;
   txHash?: string;
   blockNumber?: number;
+  answerKey?: string;
 }
 
-/** The reference returned with the response. The hash covers the body without `attestation`. */
-export function attestationRef(requestId: string, body: Record<string, unknown>): AttestationRef {
-  return { requestId, responseHash: responseHash(body), status: "pending", chainId: LEDGER_CHAIN_ID };
+/**
+ * The reference returned with the response. The hash covers the body without `attestation`, so the
+ * answer key in here never reaches the ledger. "off" when nothing is writing to the ledger, so an
+ * answer never promises an entry that is not coming.
+ */
+export function attestationRef(requestId: string, body: Record<string, unknown>, ledgerOn: boolean, answerKey: string): AttestationRef {
+  return { requestId, responseHash: responseHash(body), status: ledgerOn ? "pending" : "off", chainId: LEDGER_CHAIN_ID, answerKey };
 }
 
-export function enqueue(db: Db, a: AttestInput, hash: `0x${string}`): void {
+/**
+ * Store an answer and its ledger entry. "unsettled" answers wait for their payment: they are not
+ * listed, not served and not written to the ledger until the payment desk releases them.
+ */
+export function enqueue(db: Db, a: AttestInput, opts: { hash: `0x${string}`; answerKey: string; state: "pending" | "unsettled" }): void {
   const b = a.body;
   db.prepare(
-    `INSERT OR IGNORE INTO attestations
-     (request_id, request_id_hash, response_hash, token, feed_updated_at, feed_answer, feed_status, band, route, route_name, body, chain_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO attestations
+     (request_id, request_id_hash, response_hash, token, feed_updated_at, feed_answer, feed_status, band, route, route_name, body, chain_id, state, answer_key_hash, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     a.requestId,
     requestIdHash(a.requestId),
-    hash,
+    opts.hash,
     b.token.address,
     Math.floor(Date.parse(b.feed.updatedAt) / 1000),
     b.feed.answer,
@@ -58,6 +75,8 @@ export function enqueue(db: Db, a: AttestInput, hash: `0x${string}`): void {
     a.route,
     JSON.stringify(b),
     LEDGER_CHAIN_ID,
+    opts.state,
+    hashAnswerKey(opts.answerKey),
     Date.now(),
   );
 }
@@ -81,40 +100,82 @@ interface Row {
   attempts: number;
   created_at: number;
   confirmed_at: number | null;
+  answer_key_hash: string | null;
+  ledger: string | null;
 }
 
-export function getAttestation(db: Db, requestId: string) {
-  const r = db.prepare(`SELECT * FROM attestations WHERE request_id = ?`).get(requestId) as Row | undefined;
-  return r ? present(r, true) : null;
+/**
+ * One record, by request id or by the id's hash (what the ledger and the public list show). The
+ * stored answer comes with it only when `answerKey` opens it: positions are the customer's business.
+ *
+ * Records from before answer keys existed have none. The ones our own test wallets paid for stay
+ * open, so the first ledger entries can still be checked end to end; any other stays closed.
+ */
+export function getAttestation(db: Db, id: string, answerKey?: string) {
+  const column = id.startsWith("0x") ? "request_id_hash" : "request_id";
+  const r = db.prepare(`SELECT * FROM attestations WHERE ${column} = ? AND state <> 'unsettled'`).get(id.toLowerCase()) as Row | undefined;
+  if (!r) return null;
+  const opened = r.answer_key_hash === null ? paidByUs(db, r.request_id) : answerKey !== undefined && hashAnswerKey(answerKey) === r.answer_key_hash;
+  return opened ? { ...present(r), requestId: r.request_id, response: JSON.parse(r.body) as Record<string, unknown> } : present(r);
 }
 
-export function recentAttestations(db: Db, limit: number) {
-  const rows = db.prepare(`SELECT * FROM attestations ORDER BY created_at DESC LIMIT ?`).all(limit) as unknown as Row[];
-  return rows.map((r) => present(r, false));
-}
+const paidByUs = (db: Db, requestId: string) => db.prepare(`SELECT 1 FROM calls WHERE request_id = ? AND is_own = 1`).get(requestId) !== undefined;
 
-function present(r: Row, withBody: boolean) {
-  const body = JSON.parse(r.body) as Record<string, unknown> & { token?: { ticker?: string } };
+export type StoredAnswer = { state: "unsettled" } | { state: "ready"; response: Record<string, unknown>; attestation: AttestationRef };
+
+/** The whole answer again, for whoever holds its key: for a connection that dropped after paying. */
+export function getAnswer(db: Db, answerKey: string, ledgerOn: boolean): StoredAnswer | null {
+  const r = db.prepare(`SELECT * FROM attestations WHERE answer_key_hash = ?`).get(hashAnswerKey(answerKey)) as Row | undefined;
+  if (!r) return null;
+  if (r.state === "unsettled") return { state: "unsettled" };
+  const p = present(r);
   return {
-    requestId: r.request_id,
+    state: "ready",
+    response: JSON.parse(r.body) as Record<string, unknown>,
+    attestation: {
+      requestId: r.request_id,
+      responseHash: r.response_hash,
+      status: p.status === "pending" && !ledgerOn ? "off" : p.status,
+      chainId: r.chain_id,
+      txHash: p.txHash,
+      blockNumber: p.blockNumber,
+      answerKey,
+    },
+  };
+}
+
+export const answerKeyTaken = (db: Db, answerKey: string): boolean =>
+  db.prepare(`SELECT 1 FROM attestations WHERE answer_key_hash = ?`).get(hashAnswerKey(answerKey)) !== undefined;
+
+/** The public list: what the ledger shows anyway, never the request id or the answer. */
+export function recentAttestations(db: Db, limit: number) {
+  const rows = db.prepare(`SELECT * FROM attestations WHERE state <> 'unsettled' ORDER BY created_at DESC LIMIT ?`).all(limit) as unknown as Row[];
+  return rows.map(present);
+}
+
+function present(r: Row) {
+  const body = JSON.parse(r.body) as { token?: { ticker?: string } };
+  const status: "pending" | "confirmed" | "failed" = r.state === "confirmed" || r.state === "failed" ? r.state : "pending";
+  return {
     requestIdHash: r.request_id_hash,
     responseHash: r.response_hash,
     route: r.route_name,
     token: r.token,
     ticker: body.token?.ticker ?? null,
-    status: r.state === "confirmed" ? "confirmed" : r.state === "failed" ? "failed" : "pending",
+    status,
     chainId: r.chain_id,
+    ledger: r.ledger ?? (status === "confirmed" ? KNOWN_LEDGERS[0] : null),
     txHash: r.tx_hash ?? undefined,
     blockNumber: r.block_number ?? undefined,
-    createdAt: new Date(r.created_at).toISOString(),
-    confirmedAt: r.confirmed_at ? new Date(r.confirmed_at).toISOString() : undefined,
-    ...(withBody ? { response: body } : {}),
+    // To the hour: payments are public, and an exact time would tie a record to the wallet that paid.
+    createdAt: new Date(Math.floor(r.created_at / HOUR_MS) * HOUR_MS).toISOString(),
   };
 }
 
 export class Attester {
   private timer: NodeJS.Timeout | null = null;
   private flushing = false;
+  private balanceCheckedAt = 0;
   private readonly wallet: WalletClient | null;
   private readonly client: PublicClient;
   private readonly dataSuffix: Hex | undefined;
@@ -172,11 +233,34 @@ export class Attester {
     }
   }
 
+  /** Paid answers that should be onchain by now and are not. */
+  backlog(): number {
+    const { n } = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM attestations WHERE state IN ('pending','sent','failed') AND created_at < ?`)
+      .get(Date.now() - BACKLOG_AGE_MS) as { n: number };
+    return n;
+  }
+
+  /** Say so before the ledger wallet runs dry, and when entries pile up, not after. */
+  private async checkHealth(): Promise<void> {
+    if (Date.now() - this.balanceCheckedAt < BALANCE_CHECK_MS) return;
+    this.balanceCheckedAt = Date.now();
+    const waiting = this.backlog();
+    if (waiting > 0) this.opts.log.error({ alert: "ledger_backlog", waiting }, "paid answers have waited over an hour for the ledger");
+    try {
+      const wei = await this.client.getBalance({ address: this.address! });
+      if (wei < LOW_BALANCE_WEI) this.opts.log.error({ alert: "ledger_wallet_low", address: this.address, balanceEth: formatEther(wei) }, "the ledger wallet needs Base Sepolia ETH");
+    } catch (err) {
+      this.opts.log.warn({ err: safeError(err) }, "could not read the ledger wallet's balance");
+    }
+  }
+
   async flush(): Promise<void> {
     if (!this.wallet || this.flushing) return;
     this.flushing = true;
     const log = this.opts.log;
     try {
+      await this.checkHealth();
       const rows = this.db
         .prepare(`SELECT * FROM attestations WHERE state IN ('pending','sent','failed') AND next_attempt_at <= ? ORDER BY created_at LIMIT ?`)
         .all(Date.now(), MAX_BATCH) as unknown as Row[];
@@ -200,7 +284,7 @@ export class Attester {
       try {
         await this.send(todo);
       } catch (err) {
-        const msg = errMessage(err);
+        const msg = safeError(err);
         if (todo.length > 1) {
           // One bad row reverts the whole batch. Simulate each row alone: the ones that would
           // revert are set aside, the rest go out again on the next flush without waiting.
@@ -253,9 +337,9 @@ export class Attester {
     const receipt = await this.client.waitForTransactionReceipt({ hash, timeout: 60_000 });
     if (receipt.status !== "success") throw new Error(`attestBatch reverted in ${hash}`);
     const done = this.db.prepare(
-      `UPDATE attestations SET state = 'confirmed', tx_hash = ?, block_number = ?, confirmed_at = ?, last_error = NULL WHERE request_id = ?`,
+      `UPDATE attestations SET state = 'confirmed', tx_hash = ?, block_number = ?, ledger = ?, confirmed_at = ?, last_error = NULL WHERE request_id = ?`,
     );
-    for (const id of ids) done.run(hash, Number(receipt.blockNumber), Date.now(), id);
+    for (const id of ids) done.run(hash, Number(receipt.blockNumber), this.opts.ledger!, Date.now(), id);
     this.opts.log.info({ tx: hash, count: ids.length, block: Number(receipt.blockNumber) }, "attestations confirmed");
   }
 
@@ -273,7 +357,7 @@ export class Attester {
         });
       } catch (err) {
         // Only a revert marks a row as bad; a network error says nothing about the row.
-        if (/revert/i.test(errMessage(err))) bad.add(r.request_id);
+        if (isRevert(err) || /revert/i.test(String(err))) bad.add(r.request_id);
       }
     }
     return bad;
@@ -298,8 +382,8 @@ export class Attester {
   private async markConfirmedFromChain(r: Row): Promise<void> {
     const where = (await this.locateOnchain(r).catch(() => null)) ?? { tx: r.tx_hash, block: r.block_number };
     this.db
-      .prepare(`UPDATE attestations SET state = 'confirmed', tx_hash = ?, block_number = ?, confirmed_at = ?, last_error = NULL WHERE request_id = ?`)
-      .run(where.tx, where.block, Date.now(), r.request_id);
+      .prepare(`UPDATE attestations SET state = 'confirmed', tx_hash = ?, block_number = ?, ledger = ?, confirmed_at = ?, last_error = NULL WHERE request_id = ?`)
+      .run(where.tx, where.block, this.opts.ledger!, Date.now(), r.request_id);
   }
 
   private async locateOnchain(r: Row): Promise<{ tx: string; block: number } | null> {
@@ -328,5 +412,3 @@ export class Attester {
     return null;
   }
 }
-
-const errMessage = (err: unknown) => (err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300));

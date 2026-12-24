@@ -6,7 +6,7 @@
 //                                       pass into the config file
 //
 // Fails loudly (exit 1) on any mismatch. Needs BASE_MAINNET_RPC_URL (defaults to the public RPC).
-import "dotenv/config";
+import "../apps/api/src/loadEnvFile";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

@@ -27,6 +27,7 @@ export function Lab() {
   // Only one of the two pay buttons holds an open confirm or error panel at a time.
   const [activeButton, setActiveButton] = useState<"risk" | "advise" | null>(null);
   const [announce, setAnnounce] = useState("");
+  const keepAnswer = useStore((s) => s.keepAnswer);
 
   const token = form.token || stocks[0]?.address || "";
   const body = useMemo(() => bodyOf({ ...form, token }), [form, token]);
@@ -48,6 +49,7 @@ export function Lab() {
     const res = json as unknown as RiskResponse | AdviseResponse;
     setResult(res);
     setReceipt(r);
+    keepAnswer(json);
     // A short line for screen readers; the card itself is read when someone moves to it.
     setAnnounce(`${"advisory" in res ? "Risk and advisory" : "Risk check"} for ${res.token.ticker} is ready below.`);
   };
@@ -126,6 +128,11 @@ export function Lab() {
             onResult={onResult}
           />
         </div>
+        <p className="fine">
+          What happens to your numbers: Vigilia stores the answer, with your position in it, so you can open it again. Besides us, only someone with the
+          answer's key can read it, and the key comes with the answer. The public ledger gets a hash, the stock and the type of check. For the advisory, the
+          risk figures (not your wallet address) are sent to Claude, directly or through a gateway.
+        </p>
       </form>
 
       <p className="visually-hidden" role="status">

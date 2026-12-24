@@ -24,6 +24,11 @@ export interface Calendar {
   sessionBoundary: string;
   /** Full-day US market holidays, "YYYY-MM-DD" in the calendar's time zone. */
   holidays: string[];
+  /**
+   * Days whose session ends before the usual boundary: date -> local close, "HH:MM". Nothing trades
+   * between that time and the next session, so the price is FROZEN from then on.
+   */
+  earlyCloses?: Record<string, string>;
 }
 
 export interface FeedSnapshot {

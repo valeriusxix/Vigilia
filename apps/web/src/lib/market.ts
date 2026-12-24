@@ -6,6 +6,7 @@ export const calendar: Calendar = {
   timezone: calendarFile.timezone,
   sessionBoundary: calendarFile.sessionBoundary,
   holidays: Array.isArray(calendarFile.holidays) ? (calendarFile.holidays as string[]) : (Object.values(calendarFile.holidays) as string[][]).flat(),
+  earlyCloses: calendarFile.earlyCloses,
 };
 
 export type MarketClock = {

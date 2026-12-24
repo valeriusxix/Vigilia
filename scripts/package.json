@@ -7,6 +7,8 @@
     "verify-feeds": "tsx verify-feeds.ts",
     "calibrate": "tsx calibrate-heartbeat.ts",
     "typecheck": "tsc --noEmit",
+    "test": "node --test check-secrets.test.mjs",
+    "check-secrets": "node check-secrets.mjs --history",
     "new-wallet": "tsx new-wallet.ts"
   },
   "dependencies": {

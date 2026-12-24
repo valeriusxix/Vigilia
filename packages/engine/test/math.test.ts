@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalCdf } from "../src/normal";
-import { formatScaled, parseDecimal } from "../src/decimal";
+import { assertFinite, formatScaled, NotFiniteError, parseDecimal } from "../src/decimal";
 import { multiplierString, priceString, sharePriceString } from "../src/quote";
 
 describe("normal CDF", () => {
@@ -27,6 +27,19 @@ describe("fixed-point helpers", () => {
   it("rejects exponents and signs", () => {
     expect(() => parseDecimal("1e3", 8)).toThrow();
     expect(() => parseDecimal("-1", 8)).toThrow();
+  });
+});
+
+describe("a result with no meaning is refused before anyone pays for it", () => {
+  it("names the first value that is not a plain, finite number", () => {
+    expect(() => assertFinite({ position: { valueUsd: "9226.00", ltv: 0.42, carry: null }, bands: [1, 2] })).not.toThrow();
+    expect(() => assertFinite({ position: { ltv: NaN } })).toThrow("result.position.ltv");
+    expect(() => assertFinite({ list: [1, -Infinity] })).toThrow("result.list[1]");
+    expect(() => assertFinite({ a: "Infinity" })).toThrow(NotFiniteError);
+    expect(() => assertFinite({ a: "1.2e+35" })).toThrow(NotFiniteError);
+  });
+  it("leaves dates, addresses and words alone", () => {
+    expect(() => assertFinite({ at: "2026-12-09T18:00:00Z", token: "0x1e10", band: "HIGH", empty: "" })).not.toThrow();
   });
 });
 
